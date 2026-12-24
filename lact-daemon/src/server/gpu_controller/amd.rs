@@ -5,6 +5,7 @@ use crate::server::gpu_controller::common::{
     fan_control::FanCurveExt,
     fdinfo::{self, DrmUtilMap},
 };
+use crate::server::gpu_defaults::GpuDefaults;
 use amdgpu_sysfs::{
     error::Error,
     gpu_handle::{
@@ -25,8 +26,8 @@ use indexmap::IndexMap;
 use lact_schema::{
     ActivePowerStates, AmdCacheInstance, AmdUmaCarveout, CacheInfo, CacheType, ClocksInfo,
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
-    FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
-    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PmfwOptions, PowerState,
+    PowerStates, PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
     VoltageStats, VramStats,
     config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
 };
@@ -72,6 +73,7 @@ pub struct AmdGpuController {
     fan_control_handle: RefCell<Option<FanControlHandle>>,
     last_drm_util: RefCell<Option<DrmUtilMap>>,
     gpu_pcie_port_bus: Option<PCI::BUS_INFO>,
+    defaults: GpuDefaults,
 }
 
 impl AmdGpuController {
@@ -110,6 +112,30 @@ impl AmdGpuController {
         #[cfg(test)]
         let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
 
+        let defaults = GpuDefaults {
+            pmfw: PmfwOptions {
+                acoustic_limit: handle
+                    .get_fan_acoustic_limit()
+                    .ok()
+                    .map(|info| info.current),
+                acoustic_target: handle
+                    .get_fan_acoustic_target()
+                    .ok()
+                    .map(|info| info.current),
+                minimum_pwm: handle.get_fan_minimum_pwm().ok().map(|info| info.current),
+                target_temperature: handle
+                    .get_fan_target_temperature()
+                    .ok()
+                    .map(|info| info.current),
+                zero_rpm: handle.get_fan_zero_rpm_enable().ok(),
+                zero_rpm_threshold: handle
+                    .get_fan_zero_rpm_stop_temperature()
+                    .ok()
+                    .map(|info| info.current),
+            },
+            ..Default::default()
+        };
+
         Ok(Self {
             handle,
             drm_handle,
@@ -117,6 +143,7 @@ impl AmdGpuController {
             fan_control_handle: RefCell::new(None),
             last_drm_util: RefCell::new(None),
             gpu_pcie_port_bus,
+            defaults,
         })
     }
 
@@ -1031,6 +1058,7 @@ impl GpuController for AmdGpuController {
                     minimum_pwm: self.handle.get_fan_minimum_pwm().ok(),
                     zero_rpm_enable: self.handle.get_fan_zero_rpm_enable().ok(),
                     zero_rpm_temperature: self.handle.get_fan_zero_rpm_stop_temperature().ok(),
+                    defaults: self.defaults.pmfw,
                 },
             },
             nvidia_thermal_info: NvidiaThermalInfo::default(),
@@ -1120,6 +1148,14 @@ impl GpuController for AmdGpuController {
         Ok(self.handle.get_power_profile_modes()?)
     }
 
+    fn defaults(&self) -> Option<GpuDefaults> {
+        (!self.defaults.pmfw.is_empty()).then(|| self.defaults.clone())
+    }
+
+    fn restore_defaults(&mut self, defaults: &GpuDefaults) {
+        self.defaults = defaults.clone();
+    }
+
     fn reset_pmfw_settings(&self) {
         let handle = &self.handle;
         if self.handle.get_fan_target_temperature().is_ok()
@@ -1155,6 +1191,8 @@ impl GpuController for AmdGpuController {
     #[allow(clippy::too_many_lines)]
     fn apply_config<'a>(&'a self, config: &'a GpuConfig) -> LocalBoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async {
+            let pmfw = &config.pmfw_options;
+            let pmfw_defaults = &self.defaults.pmfw;
             let mut commit_handles = VecDeque::new();
             let is_core_clocks_used = config.is_core_clocks_used();
             let (reset_handle, performance_level_available) = self.prepare_clocks_table();
@@ -1265,8 +1303,7 @@ impl GpuController for AmdGpuController {
                     ));
                 }
             } else {
-                let pmfw = &config.pmfw_options;
-                if let Some(acoustic_limit) = pmfw.acoustic_limit
+                if let Some(acoustic_limit) = pmfw.acoustic_limit.or(pmfw_defaults.acoustic_limit)
                     && self
                         .handle
                         .get_fan_acoustic_limit()
@@ -1281,7 +1318,8 @@ impl GpuController for AmdGpuController {
                     commit_handles.push_front(commit_handle);
                 }
 
-                if let Some(acoustic_target) = pmfw.acoustic_target
+                if let Some(acoustic_target) =
+                    pmfw.acoustic_target.or(pmfw_defaults.acoustic_target)
                     && self
                         .handle
                         .get_fan_acoustic_target()
@@ -1296,7 +1334,8 @@ impl GpuController for AmdGpuController {
                     commit_handles.push_front(commit_handle);
                 }
 
-                if let Some(target_temperature) = pmfw.target_temperature
+                if let Some(target_temperature) =
+                    pmfw.target_temperature.or(pmfw_defaults.target_temperature)
                     && self
                         .handle
                         .get_fan_target_temperature()
@@ -1311,7 +1350,7 @@ impl GpuController for AmdGpuController {
                     commit_handles.push_front(commit_handle);
                 }
 
-                if let Some(minimum_pwm) = pmfw.minimum_pwm
+                if let Some(minimum_pwm) = pmfw.minimum_pwm.or(pmfw_defaults.minimum_pwm)
                     && self
                         .handle
                         .get_fan_minimum_pwm()
@@ -1334,7 +1373,7 @@ impl GpuController for AmdGpuController {
                     .as_ref()
                     .is_some_and(|fan| fan.mode == FanControlMode::Static))
             {
-                if let Some(zero_rpm) = config.pmfw_options.zero_rpm {
+                if let Some(zero_rpm) = pmfw.zero_rpm.or(pmfw_defaults.zero_rpm) {
                     match self.handle.get_fan_zero_rpm_enable() {
                         Ok(current_zero_rpm) => {
                             if current_zero_rpm != zero_rpm {
@@ -1353,7 +1392,9 @@ impl GpuController for AmdGpuController {
                     }
                 }
 
-                if let Some(zero_rpm_threshold) = config.pmfw_options.zero_rpm_threshold {
+                if let Some(zero_rpm_threshold) =
+                    pmfw.zero_rpm_threshold.or(pmfw_defaults.zero_rpm_threshold)
+                {
                     match self.handle.get_fan_zero_rpm_stop_temperature() {
                         Ok(current_threshold) => {
                             if current_threshold.current != zero_rpm_threshold {

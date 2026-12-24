@@ -790,6 +790,8 @@ pub struct PmfwInfo {
     pub minimum_pwm: Option<FanInfo>,
     pub zero_rpm_enable: Option<bool>,
     pub zero_rpm_temperature: Option<FanInfo>,
+    #[serde(default, skip_serializing_if = "PmfwOptions::is_empty")]
+    pub defaults: PmfwOptions,
 }
 
 #[skip_serializing_none]

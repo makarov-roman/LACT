@@ -150,8 +150,7 @@ impl relm4::Component for ThermalsFrame {
                     set_label: &fl!(I18N, "default-button"),
                     connect_clicked => ThermalsFrameMsg::Reset,
                     #[watch]
-                    set_visible: !model.has_pmfw_options()
-                        && (model.has_nvidia_target_temp_default || model.has_fan_speed),
+                    set_visible: model.has_nvidia_target_temp_default || model.has_fan_speed,
                 },
 
                 append = &gtk::Button {
@@ -252,33 +251,37 @@ impl relm4::Component for ThermalsFrame {
                     );
 
                     let pmfw_info = stats.fan.pmfw_info;
-                    for (setting, title, unit, info) in [
+                    for (setting, title, unit, info, default) in [
                         (
                             ThermalSetting::TargetTemperature,
                             fl!(I18N, "target-temp"),
                             "°C",
                             pmfw_info.target_temp,
+                            pmfw_info.defaults.target_temperature,
                         ),
                         (
                             ThermalSetting::AcousticLimit,
                             fl!(I18N, "acoustic-limit"),
                             "RPM",
                             pmfw_info.acoustic_limit,
+                            pmfw_info.defaults.acoustic_limit,
                         ),
                         (
                             ThermalSetting::AcousticTarget,
                             fl!(I18N, "acoustic-target"),
                             "RPM",
                             pmfw_info.acoustic_target,
+                            pmfw_info.defaults.acoustic_target,
                         ),
                         (
                             ThermalSetting::MinimumPwm,
                             fl!(I18N, "min-fan-speed"),
                             "%",
                             pmfw_info.minimum_pwm,
+                            pmfw_info.defaults.minimum_pwm,
                         ),
                     ] {
-                        self.insert_fan_info_row(setting, title, unit, info, None);
+                        self.insert_fan_info_row(setting, title, unit, info, default);
                     }
 
                     self.temp_keys = stats
@@ -421,7 +424,7 @@ impl relm4::Component for ThermalsFrame {
                                 title: fl!(I18N, "zero-rpm"),
                                 control: BooleanInit {
                                     value: zero_rpm,
-                                    default_value: None,
+                                    default_value: pmfw_info.defaults.zero_rpm,
                                 }
                                 .into(),
                                 ..Default::default()
@@ -433,7 +436,7 @@ impl relm4::Component for ThermalsFrame {
                         fl!(I18N, "zero-rpm-stop-temp"),
                         "°C",
                         pmfw_info.zero_rpm_temperature,
-                        None,
+                        pmfw_info.defaults.zero_rpm_threshold,
                     );
 
                     self.update_row_visibility();
@@ -520,14 +523,14 @@ impl ThermalsFrame {
         let pmfw_u32 = |setting, stored: Option<u32>| {
             let row = self.rows.get(&setting)?;
             if self.changed_settings.contains(&setting) {
-                row.get_value().as_numeric().map(|value| value as u32)
+                row.serialize()?.as_numeric().map(|value| value as u32)
             } else {
                 stored
             }
         };
         let zero_rpm = self.rows.get(&ThermalSetting::ZeroRpm).and_then(|row| {
             if self.changed_settings.contains(&ThermalSetting::ZeroRpm) {
-                row.get_value().as_boolean()
+                row.serialize()?.as_boolean()
             } else {
                 stored_config.pmfw_options.zero_rpm
             }
@@ -604,12 +607,6 @@ impl ThermalsFrame {
                     .and_then(|index| FAN_MODES.get(index as usize).copied().flatten())
             })
             .flatten()
-    }
-
-    fn has_pmfw_options(&self) -> bool {
-        PMFW_SETTINGS
-            .iter()
-            .any(|setting| self.rows.get(setting).is_some())
     }
 
     fn has_visible_pmfw_options(&self) -> bool {

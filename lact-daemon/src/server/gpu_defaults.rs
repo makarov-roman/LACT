@@ -1,5 +1,6 @@
 use crate::{server::gpu_controller::DynGpuController, socket::get_socket_path};
 use anyhow::Context;
+use lact_schema::PmfwOptions;
 use nix::unistd::getuid;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
@@ -9,10 +10,12 @@ use tracing::error;
 const FILE_NAME: &str = "lactd-defaults.json";
 
 #[skip_serializing_none]
-#[derive(Serialize, Deserialize, Debug, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct GpuDefaults {
     pub power_cap: Option<f64>,
     pub target_temp: Option<u32>,
+    #[serde(default, skip_serializing_if = "PmfwOptions::is_empty")]
+    pub pmfw: PmfwOptions,
 }
 
 /// Defaults that can't be read once changed, valid until reboot

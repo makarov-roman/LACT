@@ -1489,6 +1489,12 @@ expression: device_info
           ],
           "current": 1450
         },
+        "defaults": {
+          "acoustic_limit": 3200,
+          "acoustic_target": 1450,
+          "minimum_pwm": 15,
+          "target_temperature": 83
+        },
         "minimum_pwm": {
           "allowed_range": [
             15,

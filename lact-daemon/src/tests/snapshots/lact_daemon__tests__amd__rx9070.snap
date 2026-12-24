@@ -459,6 +459,13 @@ expression: device_info
           ],
           "current": 1700
         },
+        "defaults": {
+          "acoustic_limit": 6000,
+          "acoustic_target": 1700,
+          "minimum_pwm": 15,
+          "target_temperature": 70,
+          "zero_rpm": true
+        },
         "minimum_pwm": {
           "allowed_range": [
             15,
