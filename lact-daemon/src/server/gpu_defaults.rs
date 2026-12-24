@@ -1,4 +1,5 @@
 use crate::{server::gpu_controller::DynGpuController, socket::get_socket_path};
+use amdgpu_sysfs::gpu_handle::overdrive::ClocksTableGen;
 use anyhow::Context;
 use lact_schema::PmfwOptions;
 use nix::unistd::getuid;
@@ -16,6 +17,7 @@ pub struct GpuDefaults {
     pub target_temp: Option<u32>,
     #[serde(default, skip_serializing_if = "PmfwOptions::is_empty")]
     pub pmfw: PmfwOptions,
+    pub clocks_table: Option<ClocksTableGen>,
 }
 
 /// Defaults that can't be read once changed, valid until reboot

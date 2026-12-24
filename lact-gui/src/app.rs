@@ -1203,15 +1203,17 @@ impl AppModel {
             initial: true,
         });
 
-        let maybe_clocks_table = match self.daemon_client.get_device_clocks_info(&gpu_id).await {
-            Ok(info) => info.table,
+        let (table, table_default) = match self.daemon_client.get_device_clocks_info(&gpu_id).await
+        {
+            Ok(info) => (info.table, info.table_default),
             Err(err) => {
                 debug!("could not fetch clocks info: {err:?}");
-                None
+                (None, None)
             }
         };
         self.oc_page.emit(OcPageMsg::ClocksTable {
-            table: maybe_clocks_table,
+            table,
+            table_default,
             vf_curve_is_configured: gpu_config
                 .as_ref()
                 .is_some_and(|config| !config.clocks_configuration.nvidia_gpu_vf_curve.is_empty()),

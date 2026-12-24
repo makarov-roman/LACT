@@ -59,6 +59,7 @@ pub enum OcPageMsg {
     },
     ClocksTable {
         table: Option<ClocksTable>,
+        table_default: Option<ClocksTable>,
         vf_curve_is_configured: bool,
     },
     ProfileModesTable(Option<PowerProfileModesTable>),
@@ -223,16 +224,20 @@ impl relm4::Component for OcPage {
             },
             OcPageMsg::ClocksTable {
                 table,
+                table_default,
                 vf_curve_is_configured,
             } => {
                 let table = table.map(Arc::new);
+                let table_default = table_default.map(Arc::new);
 
                 self.gpu_clocks_frame.emit(ClocksFrameMsg::Clocks {
                     table: table.clone(),
+                    table_default: table_default.clone(),
                     vf_curve_is_configured,
                 });
                 self.vram_clocks_frame.emit(ClocksFrameMsg::Clocks {
                     table: table.clone(),
+                    table_default,
                     vf_curve_is_configured,
                 });
                 self.clock_domains_frame

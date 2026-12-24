@@ -133,6 +133,7 @@ impl AmdGpuController {
                     .ok()
                     .map(|info| info.current),
             },
+            clocks_table: handle.get_clocks_table().ok(),
             ..Default::default()
         };
 
@@ -1133,7 +1134,14 @@ impl GpuController for AmdGpuController {
             .get_clocks_table()
             .context("Clocks table not available")?;
 
-        Ok(clocks_table.into())
+        Ok(ClocksInfo {
+            table_default: self
+                .defaults
+                .clocks_table
+                .clone()
+                .map(lact_schema::ClocksTable::Amd),
+            ..clocks_table.into()
+        })
     }
 
     fn get_power_states(&self, gpu_config: Option<&GpuConfig>) -> PowerStates {
@@ -1147,7 +1155,8 @@ impl GpuController for AmdGpuController {
     }
 
     fn defaults(&self) -> Option<GpuDefaults> {
-        (!self.defaults.pmfw.is_empty()).then(|| self.defaults.clone())
+        (!self.defaults.pmfw.is_empty() || self.defaults.clocks_table.is_some())
+            .then(|| self.defaults.clone())
     }
 
     fn restore_defaults(&mut self, defaults: &GpuDefaults) {

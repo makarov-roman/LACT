@@ -40,6 +40,42 @@ expression: device_info
         },
         "kind": "rdna"
       }
+    },
+    "table_default": {
+      "type": "amd",
+      "value": {
+        "data": {
+          "current_mclk_range": {
+            "max": 1259,
+            "min": 97
+          },
+          "current_sclk_range": {
+            "max": null,
+            "min": null
+          },
+          "od_range": {
+            "curve_sclk_points": [],
+            "curve_voltage_points": [],
+            "mclk": {
+              "max": 1500,
+              "min": 97
+            },
+            "sclk": null,
+            "sclk_offset": {
+              "max": 1000,
+              "min": -500
+            },
+            "voltage_offset": {
+              "max": 0,
+              "min": -200
+            }
+          },
+          "sclk_offset": 0,
+          "vddc_curve": [],
+          "voltage_offset": -50
+        },
+        "kind": "rdna"
+      }
     }
   },
   "info": {

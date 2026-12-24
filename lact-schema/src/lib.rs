@@ -477,6 +477,7 @@ pub struct ClocksInfo {
     pub max_mclk: Option<i32>,
     pub max_voltage: Option<i32>,
     pub table: Option<ClocksTable>,
+    pub table_default: Option<ClocksTable>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -587,6 +588,7 @@ impl From<AmdClocksTableGen> for ClocksInfo {
             max_mclk,
             max_voltage,
             table: Some(ClocksTable::Amd(table)),
+            table_default: None,
         }
     }
 }

@@ -3,5 +3,7 @@ source: lact-daemon/src/tests/mod.rs
 expression: write_commands
 ---
 [
+    "card1/device/tile0/gt0/freq0/max_freq: 2850",
+    "card1/device/tile0/gt0/freq0/min_freq: 400",
     "card1/device/hwmon/hwmon2/power1_cap: 200000000",
 ]

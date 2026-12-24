@@ -29,7 +29,10 @@ use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmObjectExt, WidgetTemplate,
     binding::BoolBinding, css, factory::FactoryHashMap,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tracing::debug;
 
 const DEFAULT_VOLTAGE_OFFSET_RANGE: i32 = 250;
@@ -142,6 +145,7 @@ impl ClockDomain {
 pub enum ClocksFrameMsg {
     Clocks {
         table: Option<Arc<ClocksTable>>,
+        table_default: Option<Arc<ClocksTable>>,
         vf_curve_is_configured: bool,
     },
     VramRatio(f64),
@@ -150,6 +154,7 @@ pub enum ClocksFrameMsg {
     Stats(Arc<DeviceStats>),
     TogglePStatesVisibility,
     ResetGpuClockOffsets,
+    Reset,
     SettingChanged(ClocksSetting),
 }
 
@@ -189,6 +194,13 @@ impl relm4::Component for ClocksFrame {
                     connect_clicked[sender] => move |_| {
                         sender.output(OcPageMsg::ShowVfCurveEditor).unwrap();
                     }
+                },
+
+                append = &gtk::Button {
+                    set_label: &fl!(I18N, "default-button"),
+                    connect_clicked => ClocksFrameMsg::Reset,
+                    #[watch]
+                    set_visible: model.has_clock_settings(),
                 },
 
                 append = &gtk::Button {
@@ -387,6 +399,7 @@ impl relm4::Component for ClocksFrame {
         match msg {
             ClocksFrameMsg::Clocks {
                 table: clocks_table,
+                table_default,
                 vf_curve_is_configured,
             } => {
                 widgets
@@ -407,7 +420,9 @@ impl relm4::Component for ClocksFrame {
 
                 if let Some(table) = clocks_table {
                     match table.as_ref() {
-                        ClocksTable::Amd(table) => self.set_amd_table(table),
+                        ClocksTable::Amd(table) => {
+                            self.set_amd_table(table, table_default.as_deref())
+                        }
                         ClocksTable::Nvidia(table) => self.set_nvidia_table(table),
                         ClocksTable::Intel(table) => self.set_intel_table(table),
                     }
@@ -432,6 +447,13 @@ impl relm4::Component for ClocksFrame {
                     ) {
                         self.rows.send(setting, SettingRowMsg::Reset);
                     }
+                }
+            }
+            ClocksFrameMsg::Reset => {
+                self.enable_locked_clocks.set_value(false);
+                self.vf_curve_editing.set_value(false);
+                for setting in self.rows.keys() {
+                    self.rows.send(setting, SettingRowMsg::Reset);
                 }
             }
             ClocksFrameMsg::VramRatio(vram_ratio) => {
@@ -500,6 +522,13 @@ impl ClocksFrame {
             clocks_configuration.apply_clocks_command(&command);
         }
 
+        for curve in [
+            &mut clocks_configuration.gpu_vf_curve,
+            &mut clocks_configuration.mem_vf_curve,
+        ] {
+            curve.retain(|_, point| *point != config::CurvePoint::default());
+        }
+
         if !self.secondary_p_states_enabled() {
             match self.domain {
                 ClockDomain::Gpu => &mut clocks_configuration.gpu_clock_offsets,
@@ -550,9 +579,10 @@ impl ClocksFrame {
                 control: AdjustmentInit {
                     unit: clock_unit(clock_type),
                     value: f64::from(data.current),
+                    // Some GPUs have defaults outside of the allowed range
                     default_value: data
                         .default
-                        .map(f64::from)
+                        .map(|default| f64::from(default.max(data.min).min(data.max)))
                         .or_else(|| clock_default(clock_type)),
                     lower: f64::from(data.min),
                     upper: f64::from(data.max),
@@ -611,6 +641,12 @@ impl ClocksFrame {
         !self.rows.is_empty()
     }
 
+    fn has_clock_settings(&self) -> bool {
+        self.rows
+            .keys()
+            .any(|setting| matches!(setting, ClocksSetting::Clock(_)))
+    }
+
     fn has_secondary_p_states(&self) -> bool {
         !self.secondary_p_state_clocks.is_empty()
     }
@@ -631,13 +667,36 @@ impl ClocksFrame {
         }
     }
 
-    fn set_amd_table(&mut self, table: &AmdClocksTable) {
+    fn set_amd_table(&mut self, table: &AmdClocksTable, table_default: Option<&ClocksTable>) {
+        let defaults: HashMap<_, _> = match table_default {
+            Some(ClocksTable::Amd(table)) => Self::amd_clocks(table)
+                .into_iter()
+                .map(|(clock_type, data)| (clock_type, data.current))
+                .collect(),
+            _ => HashMap::new(),
+        };
+
+        for (clock_type, data) in Self::amd_clocks(table) {
+            self.set_clock(
+                clock_type,
+                ClocksData {
+                    default: defaults.get(&clock_type).copied(),
+                    ..data
+                },
+            );
+        }
+    }
+
+    fn amd_clocks(table: &AmdClocksTable) -> Vec<(ClockspeedType, ClocksData)> {
+        let mut clocks = Vec::new();
+
         match table {
             AmdClocksTable::Gcn(table) => {
                 let vddc_range = table.od_range.vddc.and_then(|range| range.into_full());
 
                 if let Some((min_sclk, max_sclk)) = table.od_range.sclk.into_full() {
-                    self.add_amd_list(
+                    Self::add_amd_list(
+                        &mut clocks,
                         table.sclk_levels.iter().map(|level| level.clockspeed),
                         ClockspeedType::GpuVfCurveClock,
                         min_sclk,
@@ -648,7 +707,8 @@ impl ClocksFrame {
                 if let Some((min_mclk, max_mclk)) =
                     table.od_range.mclk.and_then(|range| range.into_full())
                 {
-                    self.add_amd_list(
+                    Self::add_amd_list(
+                        &mut clocks,
                         table.mclk_levels.iter().map(|level| level.clockspeed),
                         ClockspeedType::MemVfCurveClock,
                         min_mclk,
@@ -657,14 +717,16 @@ impl ClocksFrame {
                 }
 
                 if let Some((min_vddc, max_vddc)) = vddc_range {
-                    self.add_amd_list(
+                    Self::add_amd_list(
+                        &mut clocks,
                         table.sclk_levels.iter().map(|level| level.voltage),
                         ClockspeedType::GpuVfCurveVoltage,
                         min_vddc,
                         max_vddc,
                     );
 
-                    self.add_amd_list(
+                    Self::add_amd_list(
+                        &mut clocks,
                         table.mclk_levels.iter().map(|level| level.voltage),
                         ClockspeedType::MemVfCurveVoltage,
                         min_vddc,
@@ -680,7 +742,7 @@ impl ClocksFrame {
                     .and_then(|range| range.into_full())
                     && let Some(sclk_offset) = table.sclk_offset
                 {
-                    self.set_clock(
+                    clocks.push((
                         ClockspeedType::GpuClockOffset(0),
                         ClocksData {
                             current: sclk_offset,
@@ -689,7 +751,7 @@ impl ClocksFrame {
                             custom_title: Some(fl!(I18N, "gpu-clock-offset")),
                             ..Default::default()
                         },
-                    );
+                    ));
                 }
 
                 let mut clocks_types = Vec::with_capacity(4);
@@ -718,7 +780,7 @@ impl ClocksFrame {
                             .or(table.od_range.sclk.as_ref())
                             .and_then(|range| range.into_full())
                         {
-                            self.set_clock(
+                            clocks.push((
                                 ClockspeedType::GpuVfCurveClock(i as u8),
                                 ClocksData {
                                     current: level.clockspeed,
@@ -726,7 +788,7 @@ impl ClocksFrame {
                                     max: max_sclk,
                                     ..Default::default()
                                 },
-                            );
+                            ));
                         }
                     }
 
@@ -737,7 +799,7 @@ impl ClocksFrame {
                             .get(i)
                             .and_then(|range| range.into_full())
                         {
-                            self.set_clock(
+                            clocks.push((
                                 ClockspeedType::GpuVfCurveVoltage(i as u8),
                                 ClocksData {
                                     current: level.voltage,
@@ -745,7 +807,7 @@ impl ClocksFrame {
                                     max: max_vddc,
                                     ..Default::default()
                                 },
-                            );
+                            ));
                         }
                     }
                 }
@@ -767,7 +829,7 @@ impl ClocksFrame {
                     if let Some(current) = current_value
                         && let Some((min, max)) = range.and_then(|range| range.into_full())
                     {
-                        self.set_clock(clockspeed_type, ClocksData::new(current, min, max));
+                        clocks.push((clockspeed_type, ClocksData::new(current, min, max)));
                     }
                 }
 
@@ -778,17 +840,19 @@ impl ClocksFrame {
                         .and_then(|range| range.into_full())
                         .unwrap_or((-DEFAULT_VOLTAGE_OFFSET_RANGE, DEFAULT_VOLTAGE_OFFSET_RANGE));
 
-                    self.set_clock(
+                    clocks.push((
                         ClockspeedType::VoltageOffset,
                         ClocksData::new(current, min, max),
-                    );
+                    ));
                 }
             }
         }
+
+        clocks
     }
 
     fn add_amd_list(
-        &mut self,
+        clocks: &mut Vec<(ClockspeedType, ClocksData)>,
         values: impl ExactSizeIterator<Item = i32> + DoubleEndedIterator,
         clock_type: fn(u8) -> ClockspeedType,
         min: i32,
@@ -798,7 +862,7 @@ impl ClocksFrame {
         for (i, value) in values.enumerate().rev() {
             let is_secondary_p_state = i > 0 && i < values_len - 1;
 
-            self.set_clock(
+            clocks.push((
                 clock_type(i as u8),
                 ClocksData {
                     current: value,
@@ -807,7 +871,7 @@ impl ClocksFrame {
                     is_secondary_p_state,
                     ..Default::default()
                 },
-            );
+            ));
         }
     }
 
@@ -841,11 +905,17 @@ impl ClocksFrame {
 
             self.set_clock(
                 min_type,
-                ClocksData::new(current_min as i32, gpu_min as i32, gpu_max as i32),
+                ClocksData {
+                    default: Some(gpu_min as i32),
+                    ..ClocksData::new(current_min as i32, gpu_min as i32, gpu_max as i32)
+                },
             );
             self.set_clock(
                 max_type,
-                ClocksData::new(current_max as i32, gpu_min as i32, gpu_max as i32),
+                ClocksData {
+                    default: Some(gpu_max as i32),
+                    ..ClocksData::new(current_max as i32, gpu_min as i32, gpu_max as i32)
+                },
             );
         }
 
@@ -884,11 +954,17 @@ impl ClocksFrame {
         {
             self.set_clock(
                 ClockspeedType::MaxCoreClock,
-                ClocksData::new(current_gt_max as i32, min_clock as i32, max_clock as i32),
+                ClocksData {
+                    default: Some(max_clock as i32),
+                    ..ClocksData::new(current_gt_max as i32, min_clock as i32, max_clock as i32)
+                },
             );
             self.set_clock(
                 ClockspeedType::MinCoreClock,
-                ClocksData::new(current_gt_min as i32, min_clock as i32, max_clock as i32),
+                ClocksData {
+                    default: Some(min_clock as i32),
+                    ..ClocksData::new(current_gt_min as i32, min_clock as i32, max_clock as i32)
+                },
             );
         }
     }
@@ -916,8 +992,8 @@ impl ClocksFrame {
                         self.enable_locked_clocks.value().then(|| row.get_value())
                     }
                     _ if clock_default(*clock_type).is_some() => row.serialize(),
-                    // Values without a known default are merged with the stored config
-                    _ if self.changed_settings.contains(setting) => Some(row.get_value()),
+                    // Unchanged values are merged with the stored config
+                    _ if self.changed_settings.contains(setting) => row.serialize(),
                     _ => return None,
                 };
 
