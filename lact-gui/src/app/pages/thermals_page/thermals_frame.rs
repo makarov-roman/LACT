@@ -26,7 +26,7 @@ use lact_schema::{
     config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
 };
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 const FAN_MODES: [Option<FanControlMode>; 3] = [
     None,
@@ -93,7 +93,6 @@ impl Default for SizeGroups {
 pub struct ThermalsFrame {
     rows: FactoryHashMap<ThermalSetting, SettingRow<ThermalSetting>>,
     size_groups: SizeGroups,
-    changed_settings: HashSet<ThermalSetting>,
     temp_keys: Vec<TemperatureKey>,
     custom_control_supported: bool,
     has_fan_speed: bool,
@@ -181,7 +180,6 @@ impl relm4::Component for ThermalsFrame {
                     ThermalsFrameMsg::SettingChanged(setting)
                 }),
             size_groups: SizeGroups::default(),
-            changed_settings: HashSet::new(),
             temp_keys: Vec::new(),
             custom_control_supported: false,
             has_fan_speed: false,
@@ -217,7 +215,6 @@ impl relm4::Component for ThermalsFrame {
                 if initial {
                     self.rows.clear();
                     self.size_groups = SizeGroups::default();
-                    self.changed_settings.clear();
                     self.has_nvidia_target_temp_default =
                         self.insert_fan_info_row(
                             ThermalSetting::NvidiaTargetTemperature,
@@ -451,7 +448,6 @@ impl relm4::Component for ThermalsFrame {
                 }
             }
             ThermalsFrameMsg::SettingChanged(setting) => {
-                self.changed_settings.insert(setting);
                 APP_BROKER.send(AppMsg::SettingsChanged);
                 if setting == ThermalSetting::Mode {
                     self.update_row_visibility();
@@ -477,6 +473,13 @@ impl ThermalsFrame {
         curve: FanCurveMap,
         stored_config: &GpuConfig,
     ) -> ThermalsFrameSerialized {
+        let serialized_u32 = |setting| {
+            self.rows
+                .get(&setting)
+                .and_then(SettingRow::serialize)
+                .and_then(SettingRowValue::as_numeric)
+                .map(|value| value as u32)
+        };
         let mode = self.selected_mode();
         let fan_control_settings = mode.map(|mode| match mode {
             FanControlMode::Static => FanControlSettings {
@@ -489,13 +492,7 @@ impl ThermalsFrame {
                 ..Default::default()
             },
             FanControlMode::Curve => {
-                let serialized_u64 = |setting| {
-                    self.rows
-                        .get(&setting)
-                        .and_then(SettingRow::serialize)
-                        .and_then(SettingRowValue::as_numeric)
-                        .map(|value| value as u64)
-                };
+                let serialized_u64 = |setting| serialized_u32(setting).map(u64::from);
                 FanControlSettings {
                     mode: FanControlMode::Curve,
                     curve: Some(FanCurve(curve)),
@@ -520,44 +517,19 @@ impl ThermalsFrame {
             }
         });
 
-        let pmfw_u32 = |setting, stored: Option<u32>| {
-            let row = self.rows.get(&setting)?;
-            if self.changed_settings.contains(&setting) {
-                row.serialize()?.as_numeric().map(|value| value as u32)
-            } else {
-                stored
-            }
-        };
-        let zero_rpm = self.rows.get(&ThermalSetting::ZeroRpm).and_then(|row| {
-            if self.changed_settings.contains(&ThermalSetting::ZeroRpm) {
-                row.serialize()?.as_boolean()
-            } else {
-                stored_config.pmfw_options.zero_rpm
-            }
-        });
-        let zero_rpm_threshold = pmfw_u32(
-            ThermalSetting::ZeroRpmTemperature,
-            stored_config.pmfw_options.zero_rpm_threshold,
-        );
+        let zero_rpm = self
+            .rows
+            .get(&ThermalSetting::ZeroRpm)
+            .and_then(SettingRow::serialize)
+            .and_then(SettingRowValue::as_boolean);
+        let zero_rpm_threshold = serialized_u32(ThermalSetting::ZeroRpmTemperature);
 
         let pmfw_options = match mode {
             None => PmfwOptions {
-                acoustic_limit: pmfw_u32(
-                    ThermalSetting::AcousticLimit,
-                    stored_config.pmfw_options.acoustic_limit,
-                ),
-                acoustic_target: pmfw_u32(
-                    ThermalSetting::AcousticTarget,
-                    stored_config.pmfw_options.acoustic_target,
-                ),
-                target_temperature: pmfw_u32(
-                    ThermalSetting::TargetTemperature,
-                    stored_config.pmfw_options.target_temperature,
-                ),
-                minimum_pwm: pmfw_u32(
-                    ThermalSetting::MinimumPwm,
-                    stored_config.pmfw_options.minimum_pwm,
-                ),
+                acoustic_limit: serialized_u32(ThermalSetting::AcousticLimit),
+                acoustic_target: serialized_u32(ThermalSetting::AcousticTarget),
+                target_temperature: serialized_u32(ThermalSetting::TargetTemperature),
+                minimum_pwm: serialized_u32(ThermalSetting::MinimumPwm),
                 zero_rpm,
                 zero_rpm_threshold,
             },
@@ -570,23 +542,7 @@ impl ThermalsFrame {
         };
 
         let nvidia_thermal_options = NvidiaThermalOptions {
-            target_temperature: self
-                .rows
-                .get(&ThermalSetting::NvidiaTargetTemperature)
-                .and_then(|row| {
-                    if self.has_nvidia_target_temp_default {
-                        row.serialize()
-                            .and_then(SettingRowValue::as_numeric)
-                            .map(|value| value as u32)
-                    } else if self
-                        .changed_settings
-                        .contains(&ThermalSetting::NvidiaTargetTemperature)
-                    {
-                        row.get_value().as_numeric().map(|value| value as u32)
-                    } else {
-                        stored_config.nvidia_thermal_options.target_temperature
-                    }
-                }),
+            target_temperature: serialized_u32(ThermalSetting::NvidiaTargetTemperature),
         };
 
         ThermalsFrameSerialized {
@@ -658,7 +614,8 @@ impl ThermalsFrame {
                 AdjustmentInit {
                     unit: unit.into(),
                     value: f64::from(info.current),
-                    default_value: default_value.map(f64::from),
+                    default_value: default_value
+                        .map(|default| f64::from(default.max(min).min(max))),
                     lower: f64::from(min),
                     upper: f64::from(max),
                     page_increment: 5.0,
