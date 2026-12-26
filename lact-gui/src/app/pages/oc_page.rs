@@ -171,10 +171,11 @@ impl relm4::Component for OcPage {
                     self.vf_curve_editor
                         .emit(VfCurveEditorMsg::Stats(stats.clone()));
 
-                    self.power_frame.emit(PowerFrameMsg::Stats {
-                        stats: stats.clone(),
-                        initial,
-                    });
+                    self.power_frame.emit(PowerFrameMsg::Stats(stats.clone()));
+                    if initial {
+                        self.power_frame
+                            .emit(PowerFrameMsg::Settings(stats.clone()));
+                    }
                 }
                 PageUpdate::Info(info) => {
                     let vram_clock_ratio = info.vram_clock_ratio();

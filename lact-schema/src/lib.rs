@@ -857,28 +857,6 @@ impl PowerStates {
     pub fn is_empty(&self) -> bool {
         self.core.is_empty() && self.vram.is_empty()
     }
-
-    pub fn max_gpu_clock(&self) -> Option<u64> {
-        self.core.iter().map(|s| s.value).max()
-    }
-
-    pub fn min_gpu_clock(&self) -> Option<u64> {
-        self.core
-            .iter()
-            .filter_map(|s| s.min_value.or(Some(s.value)))
-            .min()
-    }
-
-    pub fn max_vram_clock(&self) -> Option<u64> {
-        self.vram.iter().map(|s| s.value).max()
-    }
-
-    pub fn min_vram_clock(&self) -> Option<u64> {
-        self.vram
-            .iter()
-            .filter_map(|s| s.min_value.or(Some(s.value)))
-            .min()
-    }
 }
 
 #[skip_serializing_none]

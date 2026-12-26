@@ -167,7 +167,7 @@ impl relm4::Component for ThermalsFrame {
                 },
             },
 
-            append_child = &model.rows.widget().clone() -> gtk::ListBox {
+            append_child = model.rows.widget() {
                 prepend: model.stats_section.widget(),
             },
         },

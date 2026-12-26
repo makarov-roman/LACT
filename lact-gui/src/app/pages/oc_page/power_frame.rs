@@ -65,10 +65,8 @@ pub struct PowerFrame {
 
 #[derive(Debug)]
 pub enum PowerFrameMsg {
-    Stats {
-        stats: Arc<DeviceStats>,
-        initial: bool,
-    },
+    Stats(Arc<DeviceStats>),
+    Settings(Arc<DeviceStats>),
     SetPerformanceLevel(PerformanceLevel),
     PowerProfileModes(Option<PowerProfileModesTable>),
     SettingChanged(PowerSetting),
@@ -100,7 +98,7 @@ impl relm4::Component for PowerFrame {
                 #[watch]
                 set_visible: !model.rows.is_empty(),
             },
-            append_child = &model.rows.widget().clone() -> gtk::ListBox {
+            append_child = model.rows.widget() {
                 prepend: model.stats_section.widget(),
             },
         },
@@ -142,15 +140,11 @@ impl relm4::Component for PowerFrame {
         _root: &Self::Root,
     ) {
         match msg {
-            PowerFrameMsg::Stats {
-                stats,
-                initial: false,
-            } => self.update_stats(stats),
-            PowerFrameMsg::Stats {
-                stats,
-                initial: true,
-            } => {
-                self.update_stats(stats.clone());
+            PowerFrameMsg::Stats(stats) => {
+                self.has_stats = self.stats_section.model().has_data(&stats);
+                self.stats_section.emit(GpuStatsSectionMsg::Stats(stats));
+            }
+            PowerFrameMsg::Settings(stats) => {
                 self.rows.clear();
                 let power = &stats.power;
                 if let Some(value) = power.cap_current
@@ -277,11 +271,6 @@ impl relm4::Component for PowerFrame {
 }
 
 impl PowerFrame {
-    fn update_stats(&mut self, stats: Arc<DeviceStats>) {
-        self.has_stats = self.stats_section.model().has_data(&stats);
-        self.stats_section.emit(GpuStatsSectionMsg::Stats(stats));
-    }
-
     pub fn serialize(&self) -> PowerFrameSerialized {
         let value = |setting| self.rows.get(&setting).and_then(SettingRow::serialize);
         let selected = |setting| value(setting).and_then(SettingRowValue::as_selected);

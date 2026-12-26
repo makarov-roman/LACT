@@ -18,7 +18,6 @@ use relm4::{
 use std::sync::Arc;
 
 const VALUES_PER_LINE: u32 = 4;
-const DETAILS_PER_LINE: u32 = 2;
 const PRIMARY_TEMP_THRESHOLD: usize = 3;
 
 pub struct GpuStatsSection {
@@ -47,7 +46,9 @@ impl relm4::SimpleComponent for GpuStatsSection {
             set_selectable: false,
             add_css_class: "gpu-stats-section",
             #[watch]
-            set_visible: !model.values.is_empty() || model.has_details(),
+            set_visible: !model.values.is_empty()
+                || !model.details.is_empty()
+                || !model.extra.is_empty(),
 
             gtk::Box {
                 set_orientation: gtk::Orientation::Vertical,
@@ -58,8 +59,6 @@ impl relm4::SimpleComponent for GpuStatsSection {
                     set_min_children_per_line: VALUES_PER_LINE,
                     set_max_children_per_line: VALUES_PER_LINE,
                     set_selection_mode: gtk::SelectionMode::None,
-                    #[watch]
-                    set_visible: !model.values.is_empty(),
                 },
 
                 #[local_ref]
@@ -70,8 +69,6 @@ impl relm4::SimpleComponent for GpuStatsSection {
                     #[watch]
                     set_max_children_per_line: model.details_per_line(),
                     set_selection_mode: gtk::SelectionMode::None,
-                    #[watch]
-                    set_visible: model.has_details(),
 
                     append_child = &InfoRow {
                         set_name: if model.stats_to_show.contains(&GpuStat::ExtraClocks) {
@@ -155,16 +152,8 @@ impl GpuStatsSection {
             .any(|stat| !stat.items(stats, self.vram_clock_ratio).is_empty())
     }
 
-    fn has_details(&self) -> bool {
-        !self.details.is_empty() || !self.extra.is_empty()
-    }
-
     fn details_per_line(&self) -> u32 {
-        if self.details.is_empty() || self.extra.is_empty() {
-            1
-        } else {
-            DETAILS_PER_LINE
-        }
+        1 + u32::from(!self.details.is_empty() && !self.extra.is_empty())
     }
 }
 
@@ -274,17 +263,10 @@ impl GpuStat {
             ),
             Self::VramUsage | Self::VramUsageWithoutClock => vec![],
             Self::PowerUsage => power_usage(stats),
-            Self::Temperature
-                if stats
-                    .temps
-                    .values()
-                    .all(|entry| entry.value.current.is_none()) =>
-            {
-                vec![Some(StatItem::new(
-                    fl!(I18N, "gpu-temp"),
-                    fl!(I18N, "no-sensors-found"),
-                ))]
-            }
+            Self::Temperature if stats.temps.is_empty() => vec![Some(StatItem::new(
+                fl!(I18N, "gpu-temp"),
+                fl!(I18N, "no-sensors-found"),
+            ))],
             Self::Temperature => temperatures(stats, true),
             Self::OtherTemperatures => temperatures(stats, false),
             Self::FanSpeed => vec![Some(StatItem::new(
