@@ -23,7 +23,7 @@ use i18n_embed_fl::fl;
 use lact_schema::{
     DeviceFlag, DeviceInfo, DeviceStats, FanControlMode, FanCurveMap, NvidiaThermalOptions,
     PmfwOptions, TemperatureKey,
-    config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
+    config::{FanControlSettings, FanCurve, default_fan_static_speed},
 };
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
 use std::sync::Arc;
@@ -468,11 +468,7 @@ impl relm4::Component for ThermalsFrame {
 }
 
 impl ThermalsFrame {
-    pub fn serialize(
-        &self,
-        curve: FanCurveMap,
-        stored_config: &GpuConfig,
-    ) -> ThermalsFrameSerialized {
+    pub fn serialize(&self, curve: FanCurveMap) -> ThermalsFrameSerialized {
         let serialized_u32 = |setting| {
             self.rows
                 .get(&setting)
@@ -501,14 +497,6 @@ impl ThermalsFrame {
                         .get(&ThermalSetting::TemperatureSensor)
                         .and_then(|row| row.get_value().as_selected())
                         .and_then(|index| self.temp_keys.get(index as usize).cloned()),
-                    interval_ms: (!self.hw_based_curve)
-                        .then(|| {
-                            stored_config
-                                .fan_control_settings
-                                .as_ref()
-                                .and_then(|settings| settings.interval_ms)
-                        })
-                        .flatten(),
                     spindown_delay_ms: serialized_u64(ThermalSetting::SpindownDelay),
                     change_threshold: serialized_u64(ThermalSetting::ChangeThreshold),
                     auto_threshold: serialized_u64(ThermalSetting::AutoThreshold),

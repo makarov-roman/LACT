@@ -560,7 +560,6 @@ mod tests {
                     fan_control_settings: Some(FanControlSettings {
                         curve: Some(FanCurve::default()),
                         temperature_key: Some("edge".into()),
-                        interval_ms: Some(500),
                         mode: FanControlMode::Curve,
                         static_speed: Some(0.5),
                         spindown_delay_ms: Some(5000),

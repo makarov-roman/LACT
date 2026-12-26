@@ -71,9 +71,6 @@ gpus:
       # temperature instead of the default overall ("edge") tempreature.
       # Applicable on most Vega and newer AMD GPUs.
       temperature_key: edge
-      # Interval in milliseconds for how often the GPU temperature should be checked
-      # when adjusting the fan curve.
-      interval_ms: 500
       # Custom fan curve used with `mode` set to `curve`.
       # The format of the map is temperature to fan speed from 0 to 1.
       # Note: on RDNA3+ AMD GPUs this must have 5 entries.

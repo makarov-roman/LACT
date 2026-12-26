@@ -1274,7 +1274,7 @@ impl AppModel {
             .context("Could not get gpu config")?
             .unwrap_or_else(GpuConfig::default);
         let oc = self.oc_page.model().serialize(&stored_config);
-        let thermals = self.thermals_page.model().serialize(&stored_config);
+        let thermals = self.thermals_page.model().serialize();
         let gpu_config = GpuConfig {
             fan_control_enabled: thermals.fan_control_enabled,
             fan_control_settings: thermals.fan_control_settings,

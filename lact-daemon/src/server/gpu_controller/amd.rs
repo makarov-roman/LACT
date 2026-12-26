@@ -1,6 +1,6 @@
 mod drm;
 
-use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
+use super::{CommonControllerInfo, FAN_INTERVAL, FanControlHandle, GpuController};
 use crate::server::gpu_controller::common::{
     fan_control::FanCurveExt,
     fdinfo::{self, DrmUtilMap},
@@ -265,7 +265,6 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
-        let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let temp_key = settings.temperature_key.as_ref().map_or_else(
             || TemperatureKey::default().to_string(),
             ToString::to_string,
@@ -314,7 +313,6 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as f32;
@@ -323,7 +321,7 @@ impl AmdGpuController {
 
             loop {
                 select! {
-                    () = sleep(interval) => (),
+                    () = sleep(FAN_INTERVAL) => (),
                     () = task_notify.notified() => break,
                 }
 
@@ -425,7 +423,7 @@ impl AmdGpuController {
 
         *notify_guard = Some((notify, handle));
 
-        debug!("started fan control with interval {interval_ms}ms");
+        debug!("started fan control");
 
         Ok(())
     }

@@ -32,13 +32,13 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::{collections::HashMap, fs, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, fs, path::PathBuf, rc::Rc, time::Duration};
 use tokio::{sync::Notify, task::JoinHandle};
 use tracing::{error, warn};
 
 pub type DynGpuController = Box<dyn GpuController>;
 type FanControlHandle = (Rc<Notify>, JoinHandle<()>);
-const DEFAULT_FAN_INTERVAL_MS: u64 = 500;
+const FAN_INTERVAL: Duration = Duration::from_millis(500);
 
 pub trait GpuController {
     fn controller_type(&self) -> &'static str;

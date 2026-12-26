@@ -21,7 +21,6 @@ gpus:
       mode: curve
       static_speed: 1
       temperature_key: edge
-      interval_ms: 500
       curve:
         40: 0.2
         50: 0.35

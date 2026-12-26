@@ -12,7 +12,7 @@ use adw::prelude::*;
 use fan_curve::{
     DEFAULT_SPEED_RANGE, DEFAULT_TEMP_RANGE, FanCurveEditor, FanCurveEditorMsg, FanCurveSetup,
 };
-use lact_schema::{DeviceFlag, FanControlMode, config::GpuConfig, default_fan_curve};
+use lact_schema::{DeviceFlag, FanControlMode, default_fan_curve};
 use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmWidgetExt, binding::BoolBinding,
 };
@@ -134,9 +134,9 @@ impl relm4::Component for ThermalsPage {
 }
 
 impl ThermalsPage {
-    pub fn serialize(&self, stored_config: &GpuConfig) -> ThermalsFrameSerialized {
+    pub fn serialize(&self) -> ThermalsFrameSerialized {
         self.thermals_frame
             .model()
-            .serialize(self.fan_curve_editor.model().get_curve(), stored_config)
+            .serialize(self.fan_curve_editor.model().get_curve())
     }
 }

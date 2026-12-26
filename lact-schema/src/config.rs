@@ -231,7 +231,6 @@ pub struct FanControlSettings {
     pub mode: FanControlMode,
     pub static_speed: Option<f32>,
     pub temperature_key: Option<TemperatureKey>,
-    pub interval_ms: Option<u64>,
     pub curve: Option<FanCurve>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
