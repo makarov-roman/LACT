@@ -159,6 +159,15 @@ missing-stat = N/A
 vram-usage = VRAM Usage:
 gtt-usage = GTT Usage:
 
+stat-clock = Clock
+stat-target-clock = Target
+stat-usage = Usage
+stat-allocated = Allocated
+stat-vram-usage = VRAM Usage
+stat-power-draw = Draw
+stat-fan = Fan
+stat-other-temperatures = Other Temperatures
+
 uma-carveout = UMA Carveout Size
 uma-carveout-caption = Amount of memory reserved as dedicated VRAM. Requires a reboot to take effect.
 

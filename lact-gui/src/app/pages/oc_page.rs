@@ -7,9 +7,6 @@ mod power_states;
 mod vf_curve;
 
 use crate::CONFIG;
-use crate::app::components::gpu_stats_section::{
-    GpuStat, GpuStatsSection, GpuStatsSectionConfig, GpuStatsSectionMsg,
-};
 use crate::app::pages::PageUpdate;
 use crate::app::utils::ext::RelmLaunchable as _;
 use crate::app::{msg::AppMsg, utils::ext::RelmDefaultLauchable};
@@ -27,13 +24,10 @@ use power_frame::{PowerFrame, PowerFrameMsg, PowerFrameSerialized};
 use power_states::power_states_dialog::{PowerStatesDialog, PowerStatesDialogMsg};
 use relm4::binding::BoolBinding;
 use relm4::{ComponentController, ComponentParts, ComponentSender, RelmWidgetExt};
-use std::collections::HashSet;
 use std::sync::Arc;
 use vf_curve::{VfCurveEditor, VfCurveEditorInit, VfCurveEditorMsg};
 
 pub struct OcPage {
-    stats_section: relm4::Controller<GpuStatsSection>,
-
     power_frame: relm4::Controller<PowerFrame>,
     power_states_dialog: relm4::Controller<PowerStatesDialog>,
     gpu_clocks_frame: relm4::Controller<ClocksFrame>,
@@ -88,8 +82,6 @@ impl relm4::Component for OcPage {
             set_margin_all: 15,
             set_margin_top: 20, // align with gpu picker
 
-            model.stats_section.widget(),
-
             gtk::Box {
                 set_layout_manager: Some(CardLayout::new([
                     ColumnBias::Left,  // Core
@@ -123,22 +115,6 @@ impl relm4::Component for OcPage {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let stats_section = GpuStatsSection::detach(GpuStatsSectionConfig {
-            stats: HashSet::from([
-                GpuStat::Throttling,
-                GpuStat::GpuClockTarget,
-                GpuStat::GpuVoltage,
-                GpuStat::Temperature,
-                GpuStat::GpuClock,
-                GpuStat::VramClock,
-                GpuStat::GpuUsage,
-                GpuStat::VramUsage,
-                GpuStat::GttUsage,
-                GpuStat::PowerUsage,
-                GpuStat::FanSpeed,
-                GpuStat::ExtraClocks,
-            ]),
-        });
         let vf_curve_editing = BoolBinding::new(false);
         let gpu_clocks_frame = ClocksFrame::launch(ClocksFrameInit {
             domain: ClockDomain::Gpu,
@@ -162,7 +138,6 @@ impl relm4::Component for OcPage {
         });
 
         let model = Self {
-            stats_section,
             power_frame,
             power_states_dialog,
             gpu_clocks_frame,
@@ -193,21 +168,17 @@ impl relm4::Component for OcPage {
                     self.vram_clocks_frame
                         .emit(ClocksFrameMsg::Stats(stats.clone()));
 
-                    self.stats_section
-                        .emit(GpuStatsSectionMsg::Stats(stats.clone()));
-
                     self.vf_curve_editor
                         .emit(VfCurveEditorMsg::Stats(stats.clone()));
 
-                    if initial {
-                        self.power_frame.emit(PowerFrameMsg::Stats(stats.clone()));
-                    }
+                    self.power_frame.emit(PowerFrameMsg::Stats {
+                        stats: stats.clone(),
+                        initial,
+                    });
                 }
                 PageUpdate::Info(info) => {
                     let vram_clock_ratio = info.vram_clock_ratio();
 
-                    self.stats_section
-                        .emit(GpuStatsSectionMsg::Info(info.clone()));
                     self.power_states_dialog
                         .emit(PowerStatesDialogMsg::VramClockRatio(vram_clock_ratio));
                     self.vram_clocks_frame
@@ -260,8 +231,6 @@ impl relm4::Component for OcPage {
                     .emit(ClocksFrameMsg::PowerStatesAvailable(
                         !pstates.vram.is_empty(),
                     ));
-                self.stats_section
-                    .emit(GpuStatsSectionMsg::PowerStates(Arc::new(pstates)));
                 sender.input(OcPageMsg::PerformanceLevelChanged);
             }
             OcPageMsg::PerformanceLevelChanged => {

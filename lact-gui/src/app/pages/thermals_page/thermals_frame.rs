@@ -12,9 +12,13 @@ use crate::{
                 AdjustmentInit, BooleanInit, SelectInit, SettingRow, SettingRowInit, SettingRowMsg,
                 SettingRowValue,
             },
+            stats_row::{Stat, Stats, StatsRow},
         },
         msg::AppMsg,
-        utils::formatting::human_temperature_key,
+        utils::{
+            ext::RelmDefaultLauchable,
+            formatting::{self, Mono, human_temperature_key},
+        },
     },
 };
 use adw::prelude::*;
@@ -25,7 +29,10 @@ use lact_schema::{
     PmfwOptions, TemperatureKey,
     config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
 };
-use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
+use relm4::{
+    ComponentController, ComponentParts, ComponentSender, WidgetTemplate, css,
+    factory::FactoryHashMap,
+};
 use std::{collections::HashSet, sync::Arc};
 
 const FAN_MODES: [Option<FanControlMode>; 3] = [
@@ -91,6 +98,8 @@ impl Default for SizeGroups {
 }
 
 pub struct ThermalsFrame {
+    stats: relm4::Controller<StatsRow>,
+    has_stats: bool,
     rows: FactoryHashMap<ThermalSetting, SettingRow<ThermalSetting>>,
     size_groups: SizeGroups,
     changed_settings: HashSet<ThermalSetting>,
@@ -125,16 +134,16 @@ impl relm4::Component for ThermalsFrame {
             set_name: fl!(I18N, "thermals-page"),
             set_hide_visible_container: true,
             #[watch]
-            set_visible: model.has_fan_speed
+            set_visible: model.has_stats
+                || model.has_fan_speed
                 || model.rows.get(&ThermalSetting::NvidiaTargetTemperature).is_some(),
-            // Disable fan configuration when overdrive is disabled on GPUs that have PMFW (RDNA3+)
-            #[watch]
-            set_sensitive: model.custom_control_supported,
 
             append_header = &gtk::Box {
                 set_spacing: 10,
                 set_hexpand: true,
                 set_halign: gtk::Align::End,
+                #[watch]
+                set_sensitive: model.custom_control_supported,
 
                 append = &gtk::Button {
                     set_label: &fl!(I18N, "fan-curve-editor"),
@@ -166,7 +175,9 @@ impl relm4::Component for ThermalsFrame {
                 },
             },
 
-            append_child = model.rows.widget(),
+            append_child = &model.rows.widget().clone() -> gtk::ListBox {
+                prepend: model.stats.widget(),
+            },
         },
     }
 
@@ -176,6 +187,8 @@ impl relm4::Component for ThermalsFrame {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let model = Self {
+            stats: StatsRow::detach_default(),
+            has_stats: false,
             rows: FactoryHashMap::builder()
                 .launch(AdjustmentCard::init(()).content.clone())
                 .forward(sender.input_sender(), |(setting, _)| {
@@ -210,6 +223,8 @@ impl relm4::Component for ThermalsFrame {
                 self.has_auto_threshold = info.flags.contains(&DeviceFlag::AutoFanThreshold);
             }
             ThermalsFrameMsg::Stats { stats, initial } => {
+                self.update_stats(&stats);
+
                 let has_fan_speed =
                     stats.fan.pwm_current.is_some() || stats.fan.speed_current.is_some();
                 let fan_speed_changed = self.has_fan_speed != has_fan_speed;
@@ -436,12 +451,12 @@ impl relm4::Component for ThermalsFrame {
                         None,
                     );
 
-                    self.update_row_visibility();
+                    self.update_rows();
                     sender
                         .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
                         .unwrap();
                 } else if fan_speed_changed {
-                    self.update_row_visibility();
+                    self.update_rows();
                     sender
                         .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
                         .unwrap();
@@ -451,7 +466,7 @@ impl relm4::Component for ThermalsFrame {
                 self.changed_settings.insert(setting);
                 APP_BROKER.send(AppMsg::SettingsChanged);
                 if setting == ThermalSetting::Mode {
-                    self.update_row_visibility();
+                    self.update_rows();
                     sender
                         .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
                         .unwrap();
@@ -469,6 +484,39 @@ impl relm4::Component for ThermalsFrame {
 }
 
 impl ThermalsFrame {
+    fn update_stats(&mut self, stats: &DeviceStats) {
+        let other_temperatures = formatting::fmt_temperature_text(stats).1;
+
+        let stats = Stats {
+            values: stats
+                .temps
+                .iter()
+                .filter(|(_, entry)| formatting::is_primary_temperature(stats, entry))
+                .filter_map(|(key, entry)| {
+                    Some(Stat::new(
+                        human_temperature_key(key),
+                        format!("{}°C", Mono::float(entry.value.current?, 0)),
+                    ))
+                })
+                .chain(
+                    formatting::fmt_fan_speed(stats, true)
+                        .map(|speed| Stat::new(fl!(I18N, "stat-fan"), speed)),
+                )
+                .collect(),
+            details: (!other_temperatures.is_empty())
+                .then(|| {
+                    Stat::new(
+                        fl!(I18N, "stat-other-temperatures"),
+                        other_temperatures.join(", "),
+                    )
+                })
+                .into_iter()
+                .collect(),
+        };
+        self.has_stats = !stats.is_empty();
+        self.stats.emit(stats);
+    }
+
     pub fn serialize(
         &self,
         curve: FanCurveMap,
@@ -697,12 +745,17 @@ impl ThermalsFrame {
         }
     }
 
-    fn update_row_visibility(&self) {
+    fn update_rows(&self) {
         let mode = self.selected_mode();
         for setting in self.rows.keys() {
             self.rows.send(
                 setting,
                 SettingRowMsg::SetVisible(self.is_row_visible(*setting, mode)),
+            );
+            // Disable fan configuration when overdrive is disabled on GPUs that have PMFW (RDNA3+)
+            self.rows.send(
+                setting,
+                SettingRowMsg::SetSensitive(self.custom_control_supported),
             );
         }
     }

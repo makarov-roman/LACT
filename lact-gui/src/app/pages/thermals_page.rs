@@ -2,9 +2,6 @@ mod fan_curve;
 mod thermals_frame;
 
 use crate::app::{
-    components::gpu_stats_section::{
-        GpuStat, GpuStatsSection, GpuStatsSectionConfig, GpuStatsSectionMsg,
-    },
     pages::PageUpdate,
     utils::ext::{RelmDefaultLauchable, RelmLaunchable as _},
 };
@@ -16,11 +13,9 @@ use lact_schema::{DeviceFlag, FanControlMode, config::GpuConfig, default_fan_cur
 use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmWidgetExt, binding::BoolBinding,
 };
-use std::collections::HashSet;
 use thermals_frame::{ThermalsFrame, ThermalsFrameMsg, ThermalsFrameSerialized};
 
 pub struct ThermalsPage {
-    stats_section: relm4::Controller<GpuStatsSection>,
     thermals_frame: relm4::Controller<ThermalsFrame>,
     fan_curve_editor: relm4::Controller<FanCurveEditor>,
     hw_based_curve: bool,
@@ -47,7 +42,6 @@ impl relm4::Component for ThermalsPage {
             set_margin_all: 15,
             set_margin_top: 20, // align with gpu picker
 
-            model.stats_section.widget(),
             model.thermals_frame.widget(),
         },
     }
@@ -58,14 +52,6 @@ impl relm4::Component for ThermalsPage {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let model = Self {
-            stats_section: GpuStatsSection::detach(GpuStatsSectionConfig {
-                stats: HashSet::from([
-                    GpuStat::Throttling,
-                    GpuStat::Temperature,
-                    GpuStat::PowerUsage,
-                    GpuStat::FanSpeed,
-                ]),
-            }),
             thermals_frame: ThermalsFrame::launch_default()
                 .forward(sender.input_sender(), |msg| msg),
             fan_curve_editor: FanCurveEditor::detach(settings_changed),
@@ -87,13 +73,9 @@ impl relm4::Component for ThermalsPage {
             ThermalsPageMsg::Update { update, initial } => match update {
                 PageUpdate::Info(info) => {
                     self.hw_based_curve = info.flags.contains(&DeviceFlag::HasPmfw);
-                    self.stats_section
-                        .emit(GpuStatsSectionMsg::Info(info.clone()));
                     self.thermals_frame.emit(ThermalsFrameMsg::Info(info));
                 }
                 PageUpdate::Stats(stats) => {
-                    self.stats_section
-                        .emit(GpuStatsSectionMsg::Stats(stats.clone()));
                     self.thermals_frame.emit(ThermalsFrameMsg::Stats {
                         stats: stats.clone(),
                         initial,

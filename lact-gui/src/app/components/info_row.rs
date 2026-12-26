@@ -192,6 +192,7 @@ mod imp {
                         append: name_label = &gtk::Label {
                             set_halign: gtk::Align::Start,
                             set_xalign: 0.0,
+                            set_ellipsize: pango::EllipsizeMode::End,
                             add_css_class: css::CAPTION,
                             add_css_class: css::DIM_LABEL,
                         },

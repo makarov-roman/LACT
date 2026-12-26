@@ -1,7 +1,7 @@
 use std::fmt;
 
 use i18n_embed_fl::fl;
-use lact_schema::{DeviceStats, TemperatureKey};
+use lact_schema::{DeviceStats, TemperatureEntry, TemperatureKey};
 
 use crate::I18N;
 
@@ -98,9 +98,11 @@ pub fn fmt_throttling_text(stats: &DeviceStats) -> String {
 
 const PRIMARY_TEMP_THRESHOLD: usize = 3;
 
-pub fn fmt_temperature_text(stats: &DeviceStats) -> (Vec<String>, Vec<String>) {
-    let all_primary = stats.temps.len() <= PRIMARY_TEMP_THRESHOLD;
+pub fn is_primary_temperature(stats: &DeviceStats, entry: &TemperatureEntry) -> bool {
+    stats.temps.len() <= PRIMARY_TEMP_THRESHOLD || entry.primary
+}
 
+pub fn fmt_temperature_text(stats: &DeviceStats) -> (Vec<String>, Vec<String>) {
     let mut primary = Vec::new();
     let mut secondary = Vec::new();
 
@@ -108,7 +110,7 @@ pub fn fmt_temperature_text(stats: &DeviceStats) -> (Vec<String>, Vec<String>) {
         if let Some(current) = entry.value.current {
             let label = human_temperature_key(key);
             let text = format!("{label}: {}°C", Mono::float(current, 0));
-            if all_primary || entry.primary {
+            if is_primary_temperature(stats, entry) {
                 primary.push(text);
             } else {
                 secondary.push(text);
@@ -125,6 +127,10 @@ pub fn fmt_clockspeed(clock_mhz: Option<u64>, ratio: f64) -> String {
         Mono::float(clock_mhz.unwrap_or(0) as f64 * ratio, 0),
         fl!(I18N, "mhz")
     )
+}
+
+pub fn fmt_percent(ratio: f64) -> String {
+    format!("{}%", Mono::float(ratio * 100.0, 0))
 }
 
 pub fn fmt_timestamp_to_dt(timestamp_ms: &i64) -> String {

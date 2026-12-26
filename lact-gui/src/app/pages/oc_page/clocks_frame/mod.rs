@@ -4,15 +4,20 @@ use crate::{
         components::{
             adjustment_card::AdjustmentCard,
             checkbox_button::CheckboxButton,
+            gpu_stats_section::{extra_clocks, format_current_gfxclk},
             page_section::PageSection,
             setting_row::{
                 AdjustmentControlMsg, AdjustmentInit, SelectInit, SelectOption, SettingControl,
                 SettingRow, SettingRowInit, SettingRowMsg, SettingRowValue,
             },
+            stats_row::{Stat, Stats, StatsRow},
         },
         msg::AppMsg,
         pages::oc_page::OcPageMsg,
-        utils::formatting,
+        utils::{
+            ext::RelmDefaultLauchable,
+            formatting::{self, Mono},
+        },
     },
 };
 use adw::prelude::*;
@@ -46,6 +51,8 @@ pub struct ClocksFrameSerialized {
 }
 
 pub struct ClocksFrame {
+    stats: relm4::Controller<StatsRow>,
+    has_stats: bool,
     rows: FactoryHashMap<ClocksSetting, SettingRow<ClocksSetting>>,
     size_groups: SizeGroups,
     changed_settings: HashSet<ClocksSetting>,
@@ -60,7 +67,6 @@ pub struct ClocksFrame {
     enable_locked_clocks: BoolBinding,
     has_power_states: bool,
     active_power_state: Option<PowerLevelId>,
-    current_clock: Option<u64>,
 }
 
 struct SizeGroups {
@@ -171,7 +177,8 @@ impl relm4::Component for ClocksFrame {
             #[watch]
             set_visible: model.domain == ClockDomain::Gpu
                 || model.has_any_clocks()
-                || model.has_power_states,
+                || model.has_power_states
+                || model.has_stats,
 
             append_header = &gtk::Box {
                 set_spacing: 10,
@@ -269,6 +276,8 @@ impl relm4::Component for ClocksFrame {
 
                 #[template_child]
                 content {
+                    prepend: model.stats.widget(),
+
                     gtk::ListBoxRow {
                         set_activatable: false,
                         set_selectable: false,
@@ -291,24 +300,13 @@ impl relm4::Component for ClocksFrame {
                             sender.output(OcPageMsg::ShowPowerStates(domain)).unwrap();
                         },
 
-                        add_suffix = &gtk::Box {
-                            set_spacing: 4,
-                            set_valign: gtk::Align::Center,
-
-                            gtk::Label {
-                                add_css_class: css::HEADING,
-                                #[watch]
-                                set_label: &match model.active_power_state {
-                                    Some(PowerLevelId::Index(index)) => format!("P{index}"),
-                                    Some(PowerLevelId::Sleep) => "S".to_owned(),
-                                    None => "N/A".to_owned(),
-                                },
-                            },
-
-                            gtk::Label {
-                                add_css_class: css::DIM_LABEL,
-                                #[watch]
-                                set_label: &model.power_state_clock_label(),
+                        add_suffix = &gtk::Label {
+                            add_css_class: css::HEADING,
+                            #[watch]
+                            set_label: &match model.active_power_state {
+                                Some(PowerLevelId::Index(index)) => format!("P{index}"),
+                                Some(PowerLevelId::Sleep) => "S".to_owned(),
+                                None => "N/A".to_owned(),
                             },
                         },
 
@@ -333,6 +331,8 @@ impl relm4::Component for ClocksFrame {
     ) -> ComponentParts<Self> {
         let card = AdjustmentCard::init(());
         let model = Self {
+            stats: StatsRow::detach_default(),
+            has_stats: false,
             rows: FactoryHashMap::builder()
                 .launch(card.content.clone())
                 .forward(sender.input_sender(), |(setting, _)| {
@@ -351,7 +351,6 @@ impl relm4::Component for ClocksFrame {
             enable_locked_clocks: BoolBinding::new(false),
             has_power_states: false,
             active_power_state: None,
-            current_clock: None,
         };
 
         for binding in [
@@ -447,10 +446,14 @@ impl relm4::Component for ClocksFrame {
             }
             ClocksFrameMsg::Stats(stats) => {
                 let active_states = stats.active_power_states.unwrap_or_default();
-                (self.active_power_state, self.current_clock) = match self.domain {
-                    ClockDomain::Gpu => (active_states.core, stats.clockspeed.gpu_clockspeed),
-                    ClockDomain::Vram => (active_states.memory, stats.clockspeed.vram_clockspeed),
+                self.active_power_state = match self.domain {
+                    ClockDomain::Gpu => active_states.core,
+                    ClockDomain::Vram => active_states.memory,
                 };
+
+                let stats = self.stats(&stats);
+                self.has_stats = !stats.is_empty();
+                self.stats.emit(stats);
             }
             ClocksFrameMsg::TogglePStatesVisibility => {
                 if !self.secondary_p_states_enabled() && self.show_all_pstates.value() {
@@ -514,16 +517,111 @@ impl ClocksFrame {
         }
     }
 
-    fn power_state_clock_label(&self) -> String {
-        match self.current_clock {
-            Some(clock) => {
-                let ratio = match self.domain {
-                    ClockDomain::Gpu => 1.0,
-                    ClockDomain::Vram => self.vram_clock_ratio,
-                };
-                format!("{:.0} {}", clock as f64 * ratio, fl!(I18N, "mhz"))
+    fn stats(&self, stats: &DeviceStats) -> Stats {
+        let fmt_gibibytes = |bytes: u64| {
+            format!(
+                "{} {}",
+                Mono::float(bytes as f64 / 1024_f64.powi(3), 1),
+                fl!(I18N, "gibibyte")
+            )
+        };
+        let vram_usage = |allocated_title, usage_title| {
+            [
+                stats
+                    .vram
+                    .used
+                    .map(|used| Stat::new(allocated_title, fmt_gibibytes(used))),
+                stats.vram.used.zip(stats.vram.total).map(|(used, total)| {
+                    Stat::new(
+                        usage_title,
+                        formatting::fmt_percent(used as f64 / total as f64),
+                    )
+                }),
+            ]
+        };
+        // Without a VRAM clock there is no VRAM section, so its usage is shown in the core one
+        let has_vram_clock = stats.clockspeed.vram_clockspeed.is_some();
+
+        match self.domain {
+            ClockDomain::Gpu => {
+                let mut values = vec![
+                    stats.clockspeed.gpu_clockspeed.map(|clock| {
+                        Stat::new(
+                            fl!(I18N, "stat-clock"),
+                            formatting::fmt_clockspeed(Some(clock), 1.0),
+                        )
+                    }),
+                    stats.clockspeed.target_gpu_clockspeed.map(|clock| {
+                        Stat::new(
+                            fl!(I18N, "stat-target-clock"),
+                            format_current_gfxclk(Some(clock)),
+                        )
+                    }),
+                    stats.voltage.gpu.map(|voltage| {
+                        Stat::new(
+                            fl!(I18N, "voltage"),
+                            format!("{} {}", Mono::uint(voltage), fl!(I18N, "mv")),
+                        )
+                    }),
+                    stats.busy_percent.map(|percent| {
+                        Stat::new(
+                            fl!(I18N, "stat-usage"),
+                            formatting::fmt_percent(f64::from(percent) / 100.0),
+                        )
+                    }),
+                ];
+                if !has_vram_clock {
+                    values.extend(vram_usage(
+                        fl!(I18N, "vram-section"),
+                        fl!(I18N, "stat-vram-usage"),
+                    ));
+                }
+
+                let mut details = vec![Stat {
+                    name: fl!(I18N, "throttling"),
+                    value: formatting::fmt_throttling_text(stats),
+                    warning: stats
+                        .throttle_info
+                        .as_ref()
+                        .is_some_and(|info| !info.is_empty()),
+                }];
+                if !stats.clockspeed.sensors.is_empty() {
+                    details.push(Stat::new(
+                        fl!(I18N, "extra-clocks"),
+                        extra_clocks(stats).join(", "),
+                    ));
+                }
+
+                Stats {
+                    values: values.into_iter().flatten().collect(),
+                    details,
+                }
             }
-            None => "N/A".to_owned(),
+            ClockDomain::Vram if has_vram_clock => {
+                let mut values = vec![Some(Stat::new(
+                    fl!(I18N, "stat-clock"),
+                    formatting::fmt_clockspeed(
+                        stats.clockspeed.vram_clockspeed,
+                        self.vram_clock_ratio,
+                    ),
+                ))];
+                values.extend(vram_usage(
+                    fl!(I18N, "stat-allocated"),
+                    fl!(I18N, "stat-usage"),
+                ));
+                values.push(
+                    stats
+                        .vram
+                        .gtt_used
+                        .map(|used| Stat::new("GTT".to_owned(), fmt_gibibytes(used))),
+                );
+
+                Stats {
+                    values: values.into_iter().flatten().collect(),
+                    ..Default::default()
+                }
+            }
+            ClockDomain::Vram => Stats::default(),
         }
     }
 

@@ -484,7 +484,7 @@ impl GpuStatsSection {
     }
 }
 
-fn format_current_gfxclk(value: Option<u64>) -> String {
+pub fn format_current_gfxclk(value: Option<u64>) -> String {
     if let Some(v) = value {
         // if the APU/GPU does not actually support current_gfxclk,
         // the value will be `u16::MAX (65535)`
@@ -498,7 +498,7 @@ fn format_current_gfxclk(value: Option<u64>) -> String {
     }
 }
 
-fn extra_clocks(stats: &DeviceStats) -> Vec<String> {
+pub fn extra_clocks(stats: &DeviceStats) -> Vec<String> {
     stats
         .clockspeed
         .sensors

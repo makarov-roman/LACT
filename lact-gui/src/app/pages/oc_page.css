@@ -3,6 +3,11 @@
     padding: 0;
 }
 
+/* Keeps cards aligned when only some of the headers have buttons */
+.oc-page-section > box:first-child {
+    min-height: 34px;
+}
+
 .power-states-dialog-card list:not(.boxed-list) {
     /* Embedded lists use the surrounding card's background, not the view background. */
     background: none;

@@ -246,6 +246,7 @@ pub enum SettingRowMsg {
     Reset,
     SetValue(SettingRowValue),
     SetVisible(bool),
+    SetSensitive(bool),
 }
 
 #[relm4::factory(pub)]
@@ -294,6 +295,7 @@ impl<Key: Clone + Debug + 'static> FactoryComponent for SettingRow<Key> {
                     widgets.root_row.set_visible(visible);
                 }
             }
+            SettingRowMsg::SetSensitive(sensitive) => widgets.root_row.set_sensitive(sensitive),
         }
     }
 }

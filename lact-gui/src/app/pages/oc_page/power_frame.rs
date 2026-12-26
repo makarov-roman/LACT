@@ -8,11 +8,16 @@ use crate::{
                 AdjustmentInit, SelectInit, SelectOption, SettingRow, SettingRowInit,
                 SettingRowMsg, SettingRowValue,
             },
+            stats_row::{Stat, Stats, StatsRow},
         },
         msg::AppMsg,
         pages::oc_page::{
             OcPageMsg,
             power_profile_mode::{AmdPowerProfileMode, AmdPowerProfileModeMsg},
+        },
+        utils::{
+            ext::RelmDefaultLauchable,
+            formatting::{self, Mono},
         },
     },
 };
@@ -54,6 +59,8 @@ pub struct PowerFrameSerialized {
 }
 
 pub struct PowerFrame {
+    stats: Controller<StatsRow>,
+    has_stats: bool,
     rows: FactoryHashMap<PowerSetting, SettingRow<PowerSetting>>,
     supported_power_mizer_modes: Vec<PowerMizerMode>,
     power_profile_mode: Option<Controller<AmdPowerProfileMode>>,
@@ -61,7 +68,10 @@ pub struct PowerFrame {
 
 #[derive(Debug)]
 pub enum PowerFrameMsg {
-    Stats(Arc<DeviceStats>),
+    Stats {
+        stats: Arc<DeviceStats>,
+        initial: bool,
+    },
     SetPerformanceLevel(PerformanceLevel),
     PowerProfileModes(Option<PowerProfileModesTable>),
     SettingChanged(PowerSetting),
@@ -81,7 +91,9 @@ impl relm4::Component for PowerFrame {
             set_name: fl!(I18N, "power-section"),
             set_hide_visible_container: true,
             #[watch]
-            set_visible: !model.rows.is_empty() || model.power_profile_mode.is_some(),
+            set_visible: model.has_stats
+                || !model.rows.is_empty()
+                || model.power_profile_mode.is_some(),
 
             append_header = &gtk::Button {
                 set_label: &fl!(I18N, "default-button"),
@@ -91,7 +103,9 @@ impl relm4::Component for PowerFrame {
                 #[watch]
                 set_visible: !model.rows.is_empty(),
             },
-            append_child = model.rows.widget(),
+            append_child = &model.rows.widget().clone() -> gtk::ListBox {
+                prepend: model.stats.widget(),
+            },
         },
     }
 
@@ -101,6 +115,8 @@ impl relm4::Component for PowerFrame {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let model = Self {
+            stats: StatsRow::detach_default(),
+            has_stats: false,
             rows: FactoryHashMap::builder()
                 .launch(AdjustmentCard::init(()).content.clone())
                 .forward(sender.input_sender(), |(setting, _)| {
@@ -129,7 +145,15 @@ impl relm4::Component for PowerFrame {
         _root: &Self::Root,
     ) {
         match msg {
-            PowerFrameMsg::Stats(stats) => {
+            PowerFrameMsg::Stats {
+                stats,
+                initial: false,
+            } => self.update_stats(&stats),
+            PowerFrameMsg::Stats {
+                stats,
+                initial: true,
+            } => {
+                self.update_stats(&stats);
                 self.rows.clear();
                 let power = &stats.power;
                 if let Some(value) = power.cap_current
@@ -256,6 +280,38 @@ impl relm4::Component for PowerFrame {
 }
 
 impl PowerFrame {
+    fn update_stats(&mut self, stats: &DeviceStats) {
+        let draw = stats
+            .power
+            .current
+            .filter(|value| *value != 0.0)
+            .or(stats.power.average);
+        let limit = stats.power.cap_current.filter(|value| *value != 0.0);
+
+        let stats = Stats {
+            values: [
+                draw.map(|draw| {
+                    Stat::new(
+                        fl!(I18N, "stat-power-draw"),
+                        format!("{} {}", Mono::float(draw, 1), fl!(I18N, "watt")),
+                    )
+                }),
+                draw.zip(limit).map(|(draw, limit)| {
+                    Stat::new(
+                        fl!(I18N, "stat-usage"),
+                        formatting::fmt_percent(draw / limit),
+                    )
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            ..Default::default()
+        };
+        self.has_stats = !stats.is_empty();
+        self.stats.emit(stats);
+    }
+
     pub fn serialize(&self) -> PowerFrameSerialized {
         let value = |setting| self.rows.get(&setting).and_then(SettingRow::serialize);
         let selected = |setting| value(setting).and_then(SettingRowValue::as_selected);
