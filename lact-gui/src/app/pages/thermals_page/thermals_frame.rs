@@ -12,7 +12,7 @@ use crate::{
                 AdjustmentInit, BooleanInit, SelectInit, SettingRow, SettingRowInit, SettingRowMsg,
                 SettingRowValue,
             },
-            stats_row::{Stat, Stats, StatsRow},
+            stats_row::{Stat, Stats, StatsGroup, StatsRow},
         },
         msg::AppMsg,
         utils::{
@@ -485,33 +485,33 @@ impl relm4::Component for ThermalsFrame {
 
 impl ThermalsFrame {
     fn update_stats(&mut self, stats: &DeviceStats) {
-        let other_temperatures = formatting::fmt_temperature_text(stats).1;
-
-        let stats = Stats {
-            values: stats
+        let temperatures = |primary: bool| {
+            stats
                 .temps
                 .iter()
-                .filter(|(_, entry)| formatting::is_primary_temperature(stats, entry))
+                .filter(move |(_, entry)| {
+                    formatting::is_primary_temperature(stats, entry) == primary
+                })
                 .filter_map(|(key, entry)| {
                     Some(Stat::new(
                         human_temperature_key(key),
                         format!("{}°C", Mono::float(entry.value.current?, 0)),
                     ))
                 })
+        };
+
+        let stats = Stats {
+            values: temperatures(true)
                 .chain(
                     formatting::fmt_fan_speed(stats, true)
                         .map(|speed| Stat::new(fl!(I18N, "stat-fan"), speed)),
                 )
                 .collect(),
-            details: (!other_temperatures.is_empty())
-                .then(|| {
-                    Stat::new(
-                        fl!(I18N, "stat-other-temperatures"),
-                        other_temperatures.join(", "),
-                    )
-                })
-                .into_iter()
-                .collect(),
+            extra: StatsGroup {
+                name: fl!(I18N, "stat-other-temperatures"),
+                stats: temperatures(false).collect(),
+            },
+            ..Default::default()
         };
         self.has_stats = !stats.is_empty();
         self.stats.emit(stats);

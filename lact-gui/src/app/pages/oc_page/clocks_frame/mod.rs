@@ -4,13 +4,13 @@ use crate::{
         components::{
             adjustment_card::AdjustmentCard,
             checkbox_button::CheckboxButton,
-            gpu_stats_section::{extra_clocks, format_current_gfxclk},
+            gpu_stats_section::format_current_gfxclk,
             page_section::PageSection,
             setting_row::{
                 AdjustmentControlMsg, AdjustmentInit, SelectInit, SelectOption, SettingControl,
                 SettingRow, SettingRowInit, SettingRowMsg, SettingRowValue,
             },
-            stats_row::{Stat, Stats, StatsRow},
+            stats_row::{Stat, Stats, StatsGroup, StatsRow},
         },
         msg::AppMsg,
         pages::oc_page::OcPageMsg,
@@ -539,7 +539,6 @@ impl ClocksFrame {
                 }),
             ]
         };
-        // Without a VRAM clock there is no VRAM section, so its usage is shown in the core one
         let has_vram_clock = stats.clockspeed.vram_clockspeed.is_some();
 
         match self.domain {
@@ -577,24 +576,30 @@ impl ClocksFrame {
                     ));
                 }
 
-                let mut details = vec![Stat {
-                    name: fl!(I18N, "throttling"),
-                    value: formatting::fmt_throttling_text(stats),
-                    warning: stats
-                        .throttle_info
-                        .as_ref()
-                        .is_some_and(|info| !info.is_empty()),
-                }];
-                if !stats.clockspeed.sensors.is_empty() {
-                    details.push(Stat::new(
-                        fl!(I18N, "extra-clocks"),
-                        extra_clocks(stats).join(", "),
-                    ));
-                }
-
                 Stats {
                     values: values.into_iter().flatten().collect(),
-                    details,
+                    details: vec![Stat {
+                        name: fl!(I18N, "throttling"),
+                        value: formatting::fmt_throttling_text(stats),
+                        warning: stats
+                            .throttle_info
+                            .as_ref()
+                            .is_some_and(|info| !info.is_empty()),
+                    }],
+                    extra: StatsGroup {
+                        name: fl!(I18N, "extra-clocks"),
+                        stats: stats
+                            .clockspeed
+                            .sensors
+                            .iter()
+                            .map(|(name, clock)| {
+                                Stat::new(
+                                    name.clone(),
+                                    formatting::fmt_clockspeed(Some(*clock), 1.0),
+                                )
+                            })
+                            .collect(),
+                    },
                 }
             }
             ClockDomain::Vram if has_vram_clock => {

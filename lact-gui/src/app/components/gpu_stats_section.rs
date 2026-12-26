@@ -498,7 +498,7 @@ pub fn format_current_gfxclk(value: Option<u64>) -> String {
     }
 }
 
-pub fn extra_clocks(stats: &DeviceStats) -> Vec<String> {
+fn extra_clocks(stats: &DeviceStats) -> Vec<String> {
     stats
         .clockspeed
         .sensors

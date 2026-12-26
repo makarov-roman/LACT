@@ -1,11 +1,13 @@
-use crate::app::components::info_row::{InfoRow, InfoRowExt};
-use gtk::prelude::*;
+use crate::app::{
+    components::info_row::{InfoRow, InfoRowExt},
+    utils::ext::FlowBoxExt,
+};
+use adw::prelude::*;
 use relm4::{
-    ComponentParts, ComponentSender, FactorySender, css,
+    ComponentParts, ComponentSender, FactorySender, RelmWidgetExt, css,
     factory::{DynamicIndex, FactoryComponent, FactoryVecDeque},
 };
 
-// Fixed line lengths keep the columns in place when the values change
 const VALUES_PER_LINE: u32 = 4;
 const DETAILS_PER_LINE: u32 = 2;
 
@@ -53,24 +55,77 @@ impl FactoryComponent for Stat {
     }
 }
 
+struct ExtraStat(Stat);
+
+impl From<Stat> for ExtraStat {
+    fn from(stat: Stat) -> Self {
+        Self(stat)
+    }
+}
+
+#[relm4::factory]
+impl FactoryComponent for ExtraStat {
+    type ParentWidget = gtk::ListBox;
+    type Init = Stat;
+    type Input = ();
+    type Output = ();
+    type CommandOutput = ();
+
+    view! {
+        gtk::ListBoxRow {
+            set_activatable: false,
+            set_selectable: false,
+
+            gtk::Box {
+                set_spacing: 20,
+                set_margin_all: 5,
+
+                gtk::Label {
+                    set_hexpand: true,
+                    set_halign: gtk::Align::Start,
+                    add_css_class: css::DIM_LABEL,
+                    #[watch]
+                    set_label: &self.0.name,
+                },
+
+                gtk::Label {
+                    set_use_markup: true,
+                    #[watch]
+                    set_label: &self.0.value,
+                },
+            }
+        }
+    }
+
+    fn init_model(init: Self::Init, _index: &DynamicIndex, _sender: FactorySender<Self>) -> Self {
+        Self(init)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct StatsGroup {
+    pub name: String,
+    pub stats: Vec<Stat>,
+}
+
 #[derive(Debug, Default)]
 pub struct Stats {
-    /// Short values, displayed next to each other
     pub values: Vec<Stat>,
-    /// Values of unpredictable length, displayed below on wider lines
     pub details: Vec<Stat>,
+    pub extra: StatsGroup,
 }
 
 impl Stats {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.details.is_empty()
+        self.values.is_empty() && self.details.is_empty() && self.extra.stats.is_empty()
     }
 }
 
-/// Live stats of a settings card, displayed as its first row.
 pub struct StatsRow {
     values: FactoryVecDeque<Stat>,
     details: FactoryVecDeque<Stat>,
+    extra_name: String,
+    extra: FactoryVecDeque<ExtraStat>,
 }
 
 #[relm4::component(pub)]
@@ -85,7 +140,7 @@ impl relm4::SimpleComponent for StatsRow {
             set_selectable: false,
             add_css_class: "stats-row",
             #[watch]
-            set_visible: !model.values.is_empty() || !model.details.is_empty(),
+            set_visible: !model.values.is_empty() || model.has_details(),
 
             gtk::Box {
                 set_orientation: gtk::Orientation::Vertical,
@@ -114,7 +169,35 @@ impl relm4::SimpleComponent for StatsRow {
                     set_max_children_per_line: model.details_per_line(),
                     set_selection_mode: gtk::SelectionMode::None,
                     #[watch]
-                    set_visible: !model.details.is_empty(),
+                    set_visible: model.has_details(),
+
+                    append_child = &InfoRow {
+                        #[watch]
+                        set_name: model.extra_name.clone(),
+                        #[watch]
+                        set_value: model
+                            .extra
+                            .iter()
+                            .map(|ExtraStat(stat)| format!("{}: {}", stat.name, stat.value))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        set_icon: "go-down-symbolic".to_owned(),
+
+                        #[name = "extra_popover"]
+                        set_popover = &gtk::Popover {
+                            model.extra.widget().clone() -> gtk::ListBox {
+                                set_selection_mode: gtk::SelectionMode::None,
+                            },
+                        },
+
+                        connect_clicked[extra_popover] => move |_| {
+                            extra_popover.popup();
+                        },
+                    } -> extra_item: gtk::FlowBoxChild {
+                        set_halign: gtk::Align::Start,
+                        #[watch]
+                        set_visible: !model.extra.is_empty(),
+                    },
                 },
             },
         }
@@ -128,6 +211,8 @@ impl relm4::SimpleComponent for StatsRow {
         let model = Self {
             values: FactoryVecDeque::builder().launch_default().detach(),
             details: FactoryVecDeque::builder().launch_default().detach(),
+            extra_name: String::new(),
+            extra: FactoryVecDeque::builder().launch_default().detach(),
         };
         let values = model.values.widget();
         let details = model.details.widget();
@@ -139,27 +224,36 @@ impl relm4::SimpleComponent for StatsRow {
     fn update(&mut self, stats: Self::Input, _sender: ComponentSender<Self>) {
         set_stats(&mut self.values, stats.values);
         set_stats(&mut self.details, stats.details);
+        self.extra_name = stats.extra.name;
+        set_stats(&mut self.extra, stats.extra.stats);
     }
 }
 
 impl StatsRow {
+    fn has_details(&self) -> bool {
+        !self.details.is_empty() || !self.extra.is_empty()
+    }
+
     fn details_per_line(&self) -> u32 {
-        if self.details.len() > 1 {
-            DETAILS_PER_LINE
-        } else {
+        if self.details.is_empty() || self.extra.is_empty() {
             1
+        } else {
+            DETAILS_PER_LINE
         }
     }
 }
 
-fn set_stats(items: &mut FactoryVecDeque<Stat>, stats: Vec<Stat>) {
+fn set_stats<T>(items: &mut FactoryVecDeque<T>, stats: Vec<Stat>)
+where
+    T: FactoryComponent<Init = Stat, Index = DynamicIndex> + From<Stat>,
+{
     let mut items = items.guard();
     while items.len() > stats.len() {
         items.pop_back();
     }
     for (index, stat) in stats.into_iter().enumerate() {
         match items.get_mut(index) {
-            Some(item) => *item = stat,
+            Some(item) => *item = stat.into(),
             None => {
                 items.push_back(stat);
             }
