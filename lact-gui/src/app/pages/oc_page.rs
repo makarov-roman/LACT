@@ -6,7 +6,6 @@ mod power_profile_mode;
 mod power_states;
 mod vf_curve;
 
-use crate::CONFIG;
 use crate::app::components::gpu_stats_section::{
     GpuStat, GpuStatsSection, GpuStatsSectionConfig, GpuStatsSectionMsg,
 };
@@ -318,24 +317,19 @@ impl OcPage {
         self.power_frame.model().performance_level()
     }
 
-    // stored_config is temporary here, long term serialization should be derevied from SettingRow values
     pub fn serialize(&self, stored_config: &config::GpuConfig) -> OcPageSerialized {
         let mut clocks = self.vram_clocks_frame.model().serialize(
             self.gpu_clocks_frame
                 .model()
-                .serialize(stored_config.clocks_configuration.clone())
+                .serialize(config::ClocksConfiguration::default())
                 .clocks_configuration,
         );
 
-        if CONFIG.read().experimental_nvidia_clock_domains {
-            clocks.clocks_configuration.nvidia_clock_domains =
-                self.clock_domains_frame.model().serialize();
-        }
+        clocks.clocks_configuration.nvidia_clock_domains =
+            self.clock_domains_frame.model().serialize();
+        clocks.clocks_configuration.nvidia_gpu_vf_curve =
+            self.vf_curve_editor.model().get_configured_curve();
 
-        if !self.vf_curve_editor.model().is_empty() {
-            clocks.clocks_configuration.nvidia_gpu_vf_curve =
-                self.vf_curve_editor.model().get_configured_curve();
-        }
         OcPageSerialized {
             power: self.power_frame.model().serialize(),
             clocks_configuration: clocks.clocks_configuration,

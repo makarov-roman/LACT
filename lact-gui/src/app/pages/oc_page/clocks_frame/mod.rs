@@ -7,7 +7,7 @@ use crate::{
             page_section::PageSection,
             setting_row::{
                 AdjustmentControlMsg, AdjustmentInit, SelectInit, SelectOption, SettingControl,
-                SettingRow, SettingRowInit, SettingRowMsg, SettingRowValue,
+                SettingRow, SettingRowInit, SettingRowMsg,
             },
         },
         msg::AppMsg,
@@ -51,7 +51,6 @@ pub struct ClocksFrameSerialized {
 pub struct ClocksFrame {
     rows: FactoryHashMap<ClocksSetting, SettingRow<ClocksSetting>>,
     size_groups: SizeGroups,
-    changed_settings: HashSet<ClocksSetting>,
     uma_carveout: Option<AmdUmaCarveout>,
     secondary_p_state_clocks: HashSet<ClockspeedType>,
     domain: ClockDomain,
@@ -155,7 +154,7 @@ pub enum ClocksFrameMsg {
     TogglePStatesVisibility,
     ResetGpuClockOffsets,
     Reset,
-    SettingChanged(ClocksSetting),
+    SettingChanged,
 }
 
 #[relm4::component(pub)]
@@ -347,11 +346,8 @@ impl relm4::Component for ClocksFrame {
         let model = Self {
             rows: FactoryHashMap::builder()
                 .launch(card.content.clone())
-                .forward(sender.input_sender(), |(setting, _)| {
-                    ClocksFrameMsg::SettingChanged(setting)
-                }),
+                .forward(sender.input_sender(), |_| ClocksFrameMsg::SettingChanged),
             size_groups: SizeGroups::default(),
-            changed_settings: HashSet::new(),
             uma_carveout: None,
             secondary_p_state_clocks: HashSet::new(),
             domain,
@@ -411,7 +407,6 @@ impl relm4::Component for ClocksFrame {
 
                 self.rows.clear();
                 self.size_groups = SizeGroups::default();
-                self.changed_settings.clear();
                 self.secondary_p_state_clocks.clear();
 
                 self.enable_locked_clocks.set_value(false);
@@ -501,8 +496,7 @@ impl relm4::Component for ClocksFrame {
                     self.rows.send(setting, SettingRowMsg::SetVisible(visible));
                 }
             }
-            ClocksFrameMsg::SettingChanged(setting) => {
-                self.changed_settings.insert(setting);
+            ClocksFrameMsg::SettingChanged => {
                 APP_BROKER.send(AppMsg::SettingsChanged);
             }
         }
@@ -520,21 +514,6 @@ impl ClocksFrame {
         debug!("applying clocks commands {commands:#?}");
         for command in commands {
             clocks_configuration.apply_clocks_command(&command);
-        }
-
-        for curve in [
-            &mut clocks_configuration.gpu_vf_curve,
-            &mut clocks_configuration.mem_vf_curve,
-        ] {
-            curve.retain(|_, point| *point != config::CurvePoint::default());
-        }
-
-        if !self.secondary_p_states_enabled() {
-            match self.domain {
-                ClockDomain::Gpu => &mut clocks_configuration.gpu_clock_offsets,
-                ClockDomain::Vram => &mut clocks_configuration.mem_clock_offsets,
-            }
-            .retain(|pstate, _| *pstate == 0);
         }
 
         ClocksFrameSerialized {
@@ -603,7 +582,6 @@ impl ClocksFrame {
     }
 
     fn set_uma_carveout(&mut self) {
-        self.changed_settings.remove(&ClocksSetting::UmaCarveout);
         match &self.uma_carveout {
             Some(carveout) => {
                 self.rows.insert(
@@ -614,7 +592,7 @@ impl ClocksFrame {
                         control: SelectInit {
                             options: carveout.options.iter().map(uma_carveout_option).collect(),
                             selected: Some(carveout.current as u32),
-                            ..Default::default()
+                            default_value: Some(carveout.current as u32),
                         }
                         .into(),
                         ..Default::default()
@@ -628,12 +606,9 @@ impl ClocksFrame {
     }
 
     fn uma_carveout(&self) -> Option<u32> {
-        if !self.changed_settings.contains(&ClocksSetting::UmaCarveout) {
-            return None;
-        }
         self.rows
             .get(&ClocksSetting::UmaCarveout)?
-            .get_value()
+            .serialize()?
             .as_selected()
     }
 
@@ -982,7 +957,6 @@ impl ClocksFrame {
                     return None;
                 }
                 let value = match clock_type {
-                    // If nvidia options are enabled, we always set locked clocks to None or Some
                     ClockspeedType::MinCoreClock
                     | ClockspeedType::MaxCoreClock
                     | ClockspeedType::MinMemoryClock
@@ -991,17 +965,12 @@ impl ClocksFrame {
                     {
                         self.enable_locked_clocks.value().then(|| row.get_value())
                     }
-                    _ if clock_default(*clock_type).is_some() => row.serialize(),
-                    // Unchanged values are merged with the stored config
-                    _ if self.changed_settings.contains(setting) => row.serialize(),
-                    _ => return None,
+                    _ => row.serialize(),
                 };
 
                 Some(SetClocksCommand {
                     r#type: *clock_type,
-                    value: value
-                        .and_then(SettingRowValue::as_numeric)
-                        .map(|value| value as i32),
+                    value: Some(value?.as_numeric()? as i32),
                 })
             })
             .collect()
