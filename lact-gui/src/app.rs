@@ -858,14 +858,6 @@ impl AppModel {
                     .await?;
                 sender.input(AppMsg::ReloadData { full: false });
             }
-            AppMsg::ResetPmfw => {
-                let gpu_id = Self::get_selected_gpu_id()?;
-                self.daemon_client.reset_pmfw(&gpu_id).await?;
-                self.daemon_client
-                    .confirm_pending_config(ConfirmCommand::Confirm)
-                    .await?;
-                sender.input(AppMsg::ReloadData { full: false });
-            }
             AppMsg::SelectPage(page_id) => {
                 if widgets.sidebar_view.is_sensitive() && self.ui_sensitive.value() {
                     self.page_navigation.emit(PageNavigationMsg::Show(page_id));

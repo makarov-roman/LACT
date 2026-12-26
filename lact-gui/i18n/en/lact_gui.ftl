@@ -77,7 +77,6 @@ static-speed = Static Speed
 reset-button = Reset
 reset-now-button = Reset Now
 default-button = Default
-pmfw-reset-warning = Warning: this resets the fan firmware settings!
 
 temperature-sensor = Temperature Sensor
 spindown-delay = Spindown Delay

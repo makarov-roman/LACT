@@ -25,7 +25,7 @@ use lact_schema::{
     PmfwOptions, TemperatureKey,
     config::{FanControlSettings, FanCurve, default_fan_static_speed},
 };
-use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
+use relm4::{ComponentParts, ComponentSender, WidgetTemplate, factory::FactoryHashMap};
 use std::sync::Arc;
 
 const FAN_MODES: [Option<FanControlMode>; 3] = [
@@ -54,15 +54,6 @@ pub enum ThermalSetting {
     ZeroRpm,
     ZeroRpmTemperature,
 }
-
-const PMFW_SETTINGS: [ThermalSetting; 6] = [
-    ThermalSetting::TargetTemperature,
-    ThermalSetting::AcousticLimit,
-    ThermalSetting::AcousticTarget,
-    ThermalSetting::MinimumPwm,
-    ThermalSetting::ZeroRpm,
-    ThermalSetting::ZeroRpmTemperature,
-];
 
 pub struct ThermalsFrameSerialized {
     pub fan_control_enabled: bool,
@@ -150,17 +141,6 @@ impl relm4::Component for ThermalsFrame {
                     connect_clicked => ThermalsFrameMsg::Reset,
                     #[watch]
                     set_visible: model.has_nvidia_target_temp_default || model.has_fan_speed,
-                },
-
-                append = &gtk::Button {
-                    set_label: &fl!(I18N, "reset-now-button"),
-                    set_tooltip_text: Some(&fl!(I18N, "pmfw-reset-warning")),
-                    add_css_class: css::DESTRUCTIVE_ACTION,
-                    #[watch]
-                    set_visible: model.has_visible_pmfw_options(),
-                    connect_clicked => move |_| {
-                        APP_BROKER.send(AppMsg::ResetPmfw);
-                    },
                 },
             },
 
@@ -551,13 +531,6 @@ impl ThermalsFrame {
                     .and_then(|index| FAN_MODES.get(index as usize).copied().flatten())
             })
             .flatten()
-    }
-
-    fn has_visible_pmfw_options(&self) -> bool {
-        let mode = self.selected_mode();
-        PMFW_SETTINGS
-            .iter()
-            .any(|setting| self.rows.get(setting).is_some() && self.is_row_visible(*setting, mode))
     }
 
     fn insert_adjustment_row(
