@@ -144,12 +144,9 @@ impl relm4::SimpleComponent for StatsRow {
 
             gtk::Box {
                 set_orientation: gtk::Orientation::Vertical,
-                set_spacing: 10,
 
                 #[local_ref]
                 values -> gtk::FlowBox {
-                    set_column_spacing: 10,
-                    set_row_spacing: 10,
                     set_homogeneous: true,
                     set_min_children_per_line: VALUES_PER_LINE,
                     set_max_children_per_line: VALUES_PER_LINE,
@@ -160,8 +157,6 @@ impl relm4::SimpleComponent for StatsRow {
 
                 #[local_ref]
                 details -> gtk::FlowBox {
-                    set_column_spacing: 10,
-                    set_row_spacing: 10,
                     set_homogeneous: true,
                     #[watch]
                     set_min_children_per_line: model.details_per_line(),
