@@ -51,7 +51,7 @@ use lact_schema::{
     DeviceApiInfo, DeviceFlag, DeviceListEntry, DeviceStats, DeviceType, SystemInfo,
     args::GuiArgs,
     config::{GpuConfig, Profile},
-    request::{ConfirmCommand, ProfileBase, SetClocksCommand},
+    request::{ConfirmCommand, ProfileBase},
 };
 use msg::AppMsg;
 use page_navigation::{PageEntry, PageNavigation, PageNavigationInit, PageNavigationMsg};
@@ -846,16 +846,6 @@ impl AppModel {
                     })?;
             }
             AppMsg::RevertChanges => {
-                sender.input(AppMsg::ReloadData { full: false });
-            }
-            AppMsg::ResetClocks => {
-                let gpu_id = Self::get_selected_gpu_id()?;
-                self.daemon_client
-                    .set_clocks_value(&gpu_id, SetClocksCommand::reset())
-                    .await?;
-                self.daemon_client
-                    .confirm_pending_config(ConfirmCommand::Confirm)
-                    .await?;
                 sender.input(AppMsg::ReloadData { full: false });
             }
             AppMsg::SelectPage(page_id) => {

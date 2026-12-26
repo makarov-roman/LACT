@@ -201,20 +201,6 @@ impl relm4::Component for ClocksFrame {
                     #[watch]
                     set_visible: model.has_clock_settings(),
                 },
-
-                append = &gtk::Button {
-                    set_label: &fl!(I18N, "reset-now-button"),
-                    set_tooltip_text: Some(&fl!(I18N, "reset-oc-tooltip")),
-
-                    add_css_class: css::DESTRUCTIVE_ACTION,
-
-                    #[watch]
-                    set_visible: model.domain == ClockDomain::Gpu && model.has_any_clocks(),
-
-                    connect_clicked => move |_| {
-                        APP_BROKER.send(AppMsg::ResetClocks);
-                    }
-                },
             },
 
             #[template]

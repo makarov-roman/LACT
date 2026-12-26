@@ -75,7 +75,6 @@ zero-rpm = Zero RPM
 zero-rpm-stop-temp = Zero RPM Stop Temperature
 static-speed = Static Speed
 reset-button = Reset
-reset-now-button = Reset Now
 default-button = Default
 
 temperature-sensor = Temperature Sensor
@@ -198,7 +197,6 @@ enable-locked-clocks = Locked Clocks
 enable-vf-curve = Custom VF Curve
 pstate-list-description = <b>The following values are clock offsets for each P-State, going from highest to lowest.</b>
 no-clocks-data = No clocks data available
-reset-oc-tooltip = Warning: this resets all clock settings to defaults!
 vf-curve-editor = VF Curve Editor
 nvidia-vf-curve-warning = The voltage-frequency curve editor relies on undocumented driver functionality.
     <span weight = "heavy" underline = "single">Use at your own risk</span>.

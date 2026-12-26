@@ -22,7 +22,6 @@ pub enum AppMsg {
     ApplyChanges,
     RevertChanges,
     SettingsChanged,
-    ResetClocks,
     SelectPage(PageId),
     DumpVBios,
     DebugSnapshot,
