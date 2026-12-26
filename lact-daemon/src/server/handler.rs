@@ -15,7 +15,7 @@ use crate::{
     server::{
         ClientContext,
         gpu_controller::{build_controller_info, init_controller},
-        gpu_defaults::RecordedDefaults,
+        gpu_defaults::{self, RecordedDefaults},
         profiles,
         system::DAEMON_VERSION,
     },
@@ -125,7 +125,14 @@ impl<'a> Handler {
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
 
-        Self::with_base_path(&base_path, config, &pci_db, polkit_wrapper).await
+        Self::with_base_path(
+            &base_path,
+            config,
+            &pci_db,
+            polkit_wrapper,
+            gpu_defaults::default_path(),
+        )
+        .await
     }
 
     pub(crate) async fn with_base_path(
@@ -133,6 +140,7 @@ impl<'a> Handler {
         mut config: Config,
         pci_db: &Database,
         polkit_proxy: Option<PolkitWrapper>,
+        defaults_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let mut controllers = BTreeMap::new();
 
@@ -190,10 +198,7 @@ impl<'a> Handler {
             }
         }
 
-        let mut recorded_defaults = RecordedDefaults::load().unwrap_or_else(|err| {
-            error!("could not load recorded GPU defaults: {err:#}");
-            RecordedDefaults::default()
-        });
+        let mut recorded_defaults = RecordedDefaults::load(defaults_path);
         recorded_defaults.sync(&mut controllers);
 
         let original_config_version = config.version;

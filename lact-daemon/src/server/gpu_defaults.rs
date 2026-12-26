@@ -3,7 +3,11 @@ use anyhow::Context;
 use nix::unistd::getuid;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 use tracing::error;
 
 const FILE_NAME: &str = "lactd-defaults.json";
@@ -16,51 +20,59 @@ pub struct GpuDefaults {
 }
 
 /// Defaults that can't be read once changed, valid until reboot
-#[derive(Default)]
-pub struct RecordedDefaults(BTreeMap<String, GpuDefaults>);
+pub struct RecordedDefaults {
+    entries: BTreeMap<String, GpuDefaults>,
+    path: Option<PathBuf>,
+}
 
 impl RecordedDefaults {
-    pub fn load() -> anyhow::Result<Self> {
-        let path = get_path();
-        if !should_persist() || !path.exists() {
-            return Ok(Self::default());
-        }
+    pub fn load(path: Option<PathBuf>) -> Self {
+        let entries = path
+            .as_deref()
+            .filter(|path| path.exists())
+            .and_then(|path| {
+                read_entries(path)
+                    .inspect_err(|err| error!("could not load recorded GPU defaults: {err:#}"))
+                    .ok()
+            })
+            .unwrap_or_default();
 
-        serde_json::from_str(&fs::read_to_string(path).context("Could not read file")?)
-            .map(Self)
-            .context("Could not deserialize contents")
+        Self { entries, path }
     }
 
     /// Must be called before applying settings
     pub fn sync(&mut self, controllers: &mut BTreeMap<String, DynGpuController>) {
-        let previous_len = self.0.len();
+        let previous_len = self.entries.len();
 
         for (id, controller) in controllers {
-            if let Some(defaults) = self.0.get(id) {
+            if let Some(defaults) = self.entries.get(id) {
                 controller.restore_defaults(defaults);
             } else if let Some(defaults) = controller.defaults() {
-                self.0.insert(id.clone(), defaults);
+                self.entries.insert(id.clone(), defaults);
             }
         }
 
-        if self.0.len() != previous_len
-            && should_persist()
-            && let Err(err) = self.save()
+        if self.entries.len() != previous_len
+            && let Some(path) = &self.path
+            && let Err(err) = self.save(path)
         {
             error!("could not save recorded GPU defaults: {err:#}");
         }
     }
 
-    fn save(&self) -> anyhow::Result<()> {
-        fs::write(get_path(), serde_json::to_string(&self.0)?).context("Could not write file")
+    fn save(&self, path: &Path) -> anyhow::Result<()> {
+        fs::write(path, serde_json::to_string(&self.entries)?).context("Could not write file")
     }
 }
 
-// Embedded daemon can't change settings
-fn should_persist() -> bool {
-    !cfg!(test) && getuid().is_root()
+fn read_entries(path: &Path) -> anyhow::Result<BTreeMap<String, GpuDefaults>> {
+    serde_json::from_str(&fs::read_to_string(path).context("Could not read file")?)
+        .context("Could not deserialize contents")
 }
 
-fn get_path() -> PathBuf {
-    get_socket_path().with_file_name(FILE_NAME)
+// Embedded daemon can't change settings
+pub fn default_path() -> Option<PathBuf> {
+    getuid()
+        .is_root()
+        .then(|| get_socket_path().with_file_name(FILE_NAME))
 }
