@@ -287,19 +287,35 @@ fn vram_usage(
 ) -> Vec<Option<StatItem>> {
     let vram = &stats.vram;
 
-    vec![
-        vram.used
-            .map(|used| StatItem::new(allocated_name, formatting::fmt_gibibytes(used))),
-        vram.used
-            .zip(vram.total.filter(|total| *total != 0))
+    [
+        memory_usage(vram.used, vram.total, allocated_name, usage_name),
+        memory_usage(
+            vram.gtt_used,
+            vram.gtt_total_usable,
+            "GTT".to_owned(),
+            fl!(I18N, "stat-gtt-usage"),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn memory_usage(
+    used: Option<u64>,
+    total: Option<u64>,
+    allocated_name: String,
+    usage_name: String,
+) -> [Option<StatItem>; 2] {
+    [
+        used.map(|used| StatItem::new(allocated_name, formatting::fmt_gibibytes(used))),
+        used.zip(total.filter(|total| *total != 0))
             .map(|(used, total)| {
                 StatItem::new(
                     usage_name,
                     formatting::fmt_percent(used as f64 / total as f64),
                 )
             }),
-        vram.gtt_used
-            .map(|used| StatItem::new("GTT".to_owned(), formatting::fmt_gibibytes(used))),
     ]
 }
 
@@ -329,12 +345,12 @@ fn power_usage(stats: &DeviceStats) -> Vec<Option<StatItem>> {
 }
 
 fn temperatures(stats: &DeviceStats, primary: bool) -> Vec<Option<StatItem>> {
-    let all_primary = stats.temps.len() <= PRIMARY_TEMP_THRESHOLD;
-
     stats
         .temps
         .iter()
-        .filter(|(_, entry)| (all_primary || entry.primary) == primary)
+        .filter(|(_, entry)| {
+            (entry.primary || stats.temps.len() <= PRIMARY_TEMP_THRESHOLD) == primary
+        })
         .map(|(key, entry)| {
             Some(StatItem::new(
                 formatting::human_temperature_key(key),

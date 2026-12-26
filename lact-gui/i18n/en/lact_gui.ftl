@@ -154,6 +154,7 @@ stat-target-clock = Target
 stat-usage = Usage
 stat-allocated = Allocated
 stat-vram-usage = VRAM Usage
+stat-gtt-usage = GTT Usage
 stat-power-draw = Draw
 stat-fan = Fan
 stat-other-temperatures = Other Temperatures
