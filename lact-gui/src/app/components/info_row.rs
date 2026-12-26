@@ -1,4 +1,4 @@
-use gtk::glib::{self, Object, subclass::types::IsSubclassable};
+use gtk::glib::{self, Object};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
@@ -27,11 +27,7 @@ impl InfoRow {
 
 pub trait InfoRowExt {
     fn append_child(&self, widget: &impl IsA<gtk::Widget>);
-    fn set_value_size_group(&self, size_group: &gtk::SizeGroup);
     fn set_value_css_classes(&self, classes: &[&str]);
-
-    fn set_name(&self, name: String);
-    fn set_value(&self, value: String);
 
     fn set_popover(&self, popover: &gtk::Popover);
 
@@ -43,20 +39,8 @@ impl<T: IsA<InfoRow>> InfoRowExt for T {
         self.as_ref().imp().value_box.append(widget);
     }
 
-    fn set_value_size_group(&self, size_group: &gtk::SizeGroup) {
-        size_group.add_widget(&self.as_ref().imp().value_label);
-    }
-
     fn set_value_css_classes(&self, classes: &[&str]) {
         self.as_ref().imp().value_label.set_css_classes(classes);
-    }
-
-    fn set_name(&self, name: String) {
-        self.as_ref().set_property("name", name);
-    }
-
-    fn set_value(&self, value: String) {
-        self.as_ref().set_property("value", value);
     }
 
     fn set_popover(&self, popover: &gtk::Popover) {
@@ -81,8 +65,6 @@ impl<T: IsA<InfoRow>> InfoRowExt for T {
         });
     }
 }
-
-unsafe impl<T: ObjectSubclass + BoxImpl> IsSubclassable<T> for InfoRow {}
 
 pub struct InfoRowItem {
     pub name: String,

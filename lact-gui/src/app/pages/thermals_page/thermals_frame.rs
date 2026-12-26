@@ -7,18 +7,15 @@ use crate::{
     app::{
         components::{
             adjustment_card::AdjustmentCard,
+            gpu_stats_section::{GpuStat, GpuStatsSection, GpuStatsSectionMsg},
             page_section::PageSection,
             setting_row::{
                 AdjustmentInit, BooleanInit, SelectInit, SettingRow, SettingRowInit, SettingRowMsg,
                 SettingRowValue,
             },
-            stats_row::{Stat, Stats, StatsGroup, StatsRow},
         },
         msg::AppMsg,
-        utils::{
-            ext::RelmDefaultLauchable,
-            formatting::{self, Mono, human_temperature_key},
-        },
+        utils::{ext::RelmLaunchable as _, formatting::human_temperature_key},
     },
 };
 use adw::prelude::*;
@@ -98,8 +95,7 @@ impl Default for SizeGroups {
 }
 
 pub struct ThermalsFrame {
-    stats: relm4::Controller<StatsRow>,
-    has_stats: bool,
+    stats_section: relm4::Controller<GpuStatsSection>,
     rows: FactoryHashMap<ThermalSetting, SettingRow<ThermalSetting>>,
     size_groups: SizeGroups,
     changed_settings: HashSet<ThermalSetting>,
@@ -133,10 +129,6 @@ impl relm4::Component for ThermalsFrame {
         PageSection {
             set_name: fl!(I18N, "thermals-page"),
             set_hide_visible_container: true,
-            #[watch]
-            set_visible: model.has_stats
-                || model.has_fan_speed
-                || model.rows.get(&ThermalSetting::NvidiaTargetTemperature).is_some(),
 
             append_header = &gtk::Box {
                 set_spacing: 10,
@@ -176,7 +168,7 @@ impl relm4::Component for ThermalsFrame {
             },
 
             append_child = &model.rows.widget().clone() -> gtk::ListBox {
-                prepend: model.stats.widget(),
+                prepend: model.stats_section.widget(),
             },
         },
     }
@@ -187,8 +179,11 @@ impl relm4::Component for ThermalsFrame {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let model = Self {
-            stats: StatsRow::detach_default(),
-            has_stats: false,
+            stats_section: GpuStatsSection::detach(vec![
+                GpuStat::Temperature,
+                GpuStat::FanSpeed,
+                GpuStat::OtherTemperatures,
+            ]),
             rows: FactoryHashMap::builder()
                 .launch(AdjustmentCard::init(()).content.clone())
                 .forward(sender.input_sender(), |(setting, _)| {
@@ -223,7 +218,8 @@ impl relm4::Component for ThermalsFrame {
                 self.has_auto_threshold = info.flags.contains(&DeviceFlag::AutoFanThreshold);
             }
             ThermalsFrameMsg::Stats { stats, initial } => {
-                self.update_stats(&stats);
+                self.stats_section
+                    .emit(GpuStatsSectionMsg::Stats(stats.clone()));
 
                 let has_fan_speed =
                     stats.fan.pwm_current.is_some() || stats.fan.speed_current.is_some();
@@ -484,39 +480,6 @@ impl relm4::Component for ThermalsFrame {
 }
 
 impl ThermalsFrame {
-    fn update_stats(&mut self, stats: &DeviceStats) {
-        let temperatures = |primary: bool| {
-            stats
-                .temps
-                .iter()
-                .filter(move |(_, entry)| {
-                    formatting::is_primary_temperature(stats, entry) == primary
-                })
-                .filter_map(|(key, entry)| {
-                    Some(Stat::new(
-                        human_temperature_key(key),
-                        format!("{}°C", Mono::float(entry.value.current?, 0)),
-                    ))
-                })
-        };
-
-        let stats = Stats {
-            values: temperatures(true)
-                .chain(
-                    formatting::fmt_fan_speed(stats, true)
-                        .map(|speed| Stat::new(fl!(I18N, "stat-fan"), speed)),
-                )
-                .collect(),
-            extra: StatsGroup {
-                name: fl!(I18N, "stat-other-temperatures"),
-                stats: temperatures(false).collect(),
-            },
-            ..Default::default()
-        };
-        self.has_stats = !stats.is_empty();
-        self.stats.emit(stats);
-    }
-
     pub fn serialize(
         &self,
         curve: FanCurveMap,

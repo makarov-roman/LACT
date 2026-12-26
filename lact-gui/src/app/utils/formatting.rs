@@ -1,7 +1,7 @@
 use std::fmt;
 
 use i18n_embed_fl::fl;
-use lact_schema::{DeviceStats, TemperatureEntry, TemperatureKey};
+use lact_schema::{DeviceStats, TemperatureKey};
 
 use crate::I18N;
 
@@ -96,37 +96,22 @@ pub fn fmt_throttling_text(stats: &DeviceStats) -> String {
     }
 }
 
-const PRIMARY_TEMP_THRESHOLD: usize = 3;
-
-pub fn is_primary_temperature(stats: &DeviceStats, entry: &TemperatureEntry) -> bool {
-    stats.temps.len() <= PRIMARY_TEMP_THRESHOLD || entry.primary
-}
-
-pub fn fmt_temperature_text(stats: &DeviceStats) -> (Vec<String>, Vec<String>) {
-    let mut primary = Vec::new();
-    let mut secondary = Vec::new();
-
-    for (key, entry) in &stats.temps {
-        if let Some(current) = entry.value.current {
-            let label = human_temperature_key(key);
-            let text = format!("{label}: {}°C", Mono::float(current, 0));
-            if is_primary_temperature(stats, entry) {
-                primary.push(text);
-            } else {
-                secondary.push(text);
-            }
-        }
-    }
-
-    (primary, secondary)
-}
-
 pub fn fmt_clockspeed(clock_mhz: Option<u64>, ratio: f64) -> String {
     format!(
         "{} {}",
         Mono::float(clock_mhz.unwrap_or(0) as f64 * ratio, 0),
         fl!(I18N, "mhz")
     )
+}
+
+pub fn fmt_current_gfxclk(value: u64) -> String {
+    // if the APU/GPU does not actually support current_gfxclk,
+    // the value will be `u16::MAX (65535)`
+    if value >= u64::from(u16::MAX) || value == 0 {
+        fl!(I18N, "missing-stat")
+    } else {
+        fmt_clockspeed(Some(value), 1.0)
+    }
 }
 
 pub fn fmt_percent(ratio: f64) -> String {
@@ -188,6 +173,14 @@ pub fn fmt_human_bytes(bytes: u64, unit: Option<ByteUnit>) -> String {
     format!("{} {}", size_str, unit.label())
 }
 
+pub fn fmt_gibibytes(bytes: u64) -> String {
+    format!(
+        "{} {}",
+        Mono::float(bytes as f64 / 1024_f64.powi(3), 1),
+        fl!(I18N, "gibibyte")
+    )
+}
+
 pub fn human_temperature_key(key: &TemperatureKey) -> String {
     match key {
         TemperatureKey::Edge => "GPU Core".to_owned(),
@@ -200,9 +193,7 @@ pub fn human_temperature_key(key: &TemperatureKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use amdgpu_sysfs::hw_mon::Temperature;
-    use indexmap::IndexMap;
-    use lact_schema::{DeviceStats, TemperatureEntry};
+    use lact_schema::DeviceStats;
     use std::collections::BTreeMap;
 
     #[test]
@@ -282,44 +273,6 @@ mod tests {
         stats.throttle_info = Some(throttle_info);
 
         assert_eq!(fmt_throttling_text(&stats), "Power, Thermal (GPU, VRAM)");
-    }
-
-    #[test]
-    fn fmt_temperature_text_retains_order() {
-        let stats = DeviceStats {
-            temps: IndexMap::from([
-                (
-                    "edge".into(),
-                    TemperatureEntry {
-                        value: Temperature {
-                            crit: None,
-                            crit_hyst: None,
-                            current: Some(55.0),
-                        },
-                        primary: true,
-                        display_only: false,
-                    },
-                ),
-                (
-                    "junction".into(),
-                    TemperatureEntry {
-                        value: Temperature {
-                            crit: None,
-                            crit_hyst: None,
-                            current: Some(80.0),
-                        },
-                        primary: true,
-                        display_only: false,
-                    },
-                ),
-            ]),
-            ..Default::default()
-        };
-
-        assert_eq!(
-            fmt_temperature_text(&stats).0.join(", "),
-            "GPU Core: <span font_family='monospace'>55</span>°C, GPU Hotspot: <span font_family='monospace'>80</span>°C".to_string(),
-        );
     }
 
     #[test]

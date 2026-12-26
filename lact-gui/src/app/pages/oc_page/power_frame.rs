@@ -3,22 +3,19 @@ use crate::{
     app::{
         components::{
             adjustment_card::AdjustmentCard,
+            gpu_stats_section::{GpuStat, GpuStatsSection, GpuStatsSectionMsg},
             page_section::PageSection,
             setting_row::{
                 AdjustmentInit, SelectInit, SelectOption, SettingRow, SettingRowInit,
                 SettingRowMsg, SettingRowValue,
             },
-            stats_row::{Stat, Stats, StatsRow},
         },
         msg::AppMsg,
         pages::oc_page::{
             OcPageMsg,
             power_profile_mode::{AmdPowerProfileMode, AmdPowerProfileModeMsg},
         },
-        utils::{
-            ext::RelmDefaultLauchable,
-            formatting::{self, Mono},
-        },
+        utils::ext::RelmLaunchable as _,
     },
 };
 use adw::prelude::*;
@@ -59,7 +56,7 @@ pub struct PowerFrameSerialized {
 }
 
 pub struct PowerFrame {
-    stats: Controller<StatsRow>,
+    stats_section: Controller<GpuStatsSection>,
     has_stats: bool,
     rows: FactoryHashMap<PowerSetting, SettingRow<PowerSetting>>,
     supported_power_mizer_modes: Vec<PowerMizerMode>,
@@ -104,7 +101,7 @@ impl relm4::Component for PowerFrame {
                 set_visible: !model.rows.is_empty(),
             },
             append_child = &model.rows.widget().clone() -> gtk::ListBox {
-                prepend: model.stats.widget(),
+                prepend: model.stats_section.widget(),
             },
         },
     }
@@ -115,7 +112,7 @@ impl relm4::Component for PowerFrame {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let model = Self {
-            stats: StatsRow::detach_default(),
+            stats_section: GpuStatsSection::detach(vec![GpuStat::PowerUsage]),
             has_stats: false,
             rows: FactoryHashMap::builder()
                 .launch(AdjustmentCard::init(()).content.clone())
@@ -148,12 +145,12 @@ impl relm4::Component for PowerFrame {
             PowerFrameMsg::Stats {
                 stats,
                 initial: false,
-            } => self.update_stats(&stats),
+            } => self.update_stats(stats),
             PowerFrameMsg::Stats {
                 stats,
                 initial: true,
             } => {
-                self.update_stats(&stats);
+                self.update_stats(stats.clone());
                 self.rows.clear();
                 let power = &stats.power;
                 if let Some(value) = power.cap_current
@@ -280,37 +277,9 @@ impl relm4::Component for PowerFrame {
 }
 
 impl PowerFrame {
-    fn update_stats(&mut self, stats: &DeviceStats) {
-        let draw = stats
-            .power
-            .current
-            .filter(|value| *value != 0.0)
-            .or(stats.power.average)
-            .or(stats.power.current);
-
-        let stats = Stats {
-            values: [
-                draw.map(|draw| {
-                    Stat::new(
-                        fl!(I18N, "stat-power-draw"),
-                        format!("{} {}", Mono::float(draw, 1), fl!(I18N, "watt")),
-                    )
-                }),
-                draw.zip(stats.power.cap_current.filter(|value| *value != 0.0))
-                    .map(|(draw, limit)| {
-                        Stat::new(
-                            fl!(I18N, "stat-usage"),
-                            formatting::fmt_percent(draw / limit),
-                        )
-                    }),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            ..Default::default()
-        };
-        self.has_stats = !stats.is_empty();
-        self.stats.emit(stats);
+    fn update_stats(&mut self, stats: Arc<DeviceStats>) {
+        self.has_stats = self.stats_section.model().has_data(&stats);
+        self.stats_section.emit(GpuStatsSectionMsg::Stats(stats));
     }
 
     pub fn serialize(&self) -> PowerFrameSerialized {

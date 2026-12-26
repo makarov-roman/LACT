@@ -1,3 +1,7 @@
+.adjustment-list > row.gpu-stats-section {
+    padding: 5px;
+}
+
 .gpu-stats-section flowboxchild {
-    min-width: 300px;
+    padding: 5px;
 }

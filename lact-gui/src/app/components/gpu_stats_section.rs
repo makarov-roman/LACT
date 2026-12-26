@@ -1,347 +1,107 @@
-use crate::I18N;
-use crate::app::{
-    components::{
-        info_row::{InfoRow, InfoRowExt},
-        info_row_level::InfoRowLevel,
-        page_section::PageSection,
-    },
-    utils::{
-        ext::FlowBoxExt,
-        formatting::{self, Mono},
+use crate::{
+    I18N,
+    app::{
+        components::info_row::{InfoRow, InfoRowExt},
+        utils::{
+            ext::FlowBoxExt,
+            formatting::{self, Mono},
+        },
     },
 };
-use gtk::pango::AttrList;
-use gtk::prelude::{BoxExt, OrientableExt, PopoverExt as _, WidgetExt};
+use adw::prelude::*;
 use i18n_embed_fl::fl;
-use lact_schema::{DeviceInfo, DeviceStats, PowerStates, PowerStats};
-use relm4::{ComponentParts, ComponentSender, RelmWidgetExt as _};
-use std::collections::HashSet;
-use std::str::FromStr as _;
+use lact_schema::DeviceStats;
+use relm4::{
+    ComponentParts, ComponentSender, FactorySender, RelmWidgetExt, css,
+    factory::{DynamicIndex, FactoryComponent, FactoryVecDeque},
+};
 use std::sync::Arc;
 
+const VALUES_PER_LINE: u32 = 4;
+const DETAILS_PER_LINE: u32 = 2;
+const PRIMARY_TEMP_THRESHOLD: usize = 3;
+
 pub struct GpuStatsSection {
-    stats_to_show: HashSet<GpuStat>,
-    stats: Arc<DeviceStats>,
+    stats_to_show: Vec<GpuStat>,
     vram_clock_ratio: f64,
-    max_gpu_clock: Option<u64>,
-    max_vram_clock: Option<u64>,
-    min_gpu_clock: Option<u64>,
-    min_vram_clock: Option<u64>,
+    values: FactoryVecDeque<StatItem>,
+    details: FactoryVecDeque<StatItem>,
+    extra: FactoryVecDeque<ExtraStatItem>,
 }
 
 #[derive(Debug)]
 pub enum GpuStatsSectionMsg {
-    Info(Arc<DeviceInfo>),
+    VramClockRatio(f64),
     Stats(Arc<DeviceStats>),
-    PowerStates(Arc<PowerStates>),
 }
 
 #[relm4::component(pub)]
 impl relm4::SimpleComponent for GpuStatsSection {
+    type Init = Vec<GpuStat>;
     type Input = GpuStatsSectionMsg;
     type Output = ();
-    type Init = GpuStatsSectionConfig;
 
     view! {
-        gtk::Box {
+        gtk::ListBoxRow {
+            set_activatable: false,
+            set_selectable: false,
             add_css_class: "gpu-stats-section",
-            set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 10,
+            #[watch]
+            set_visible: !model.values.is_empty() || model.has_details(),
 
-            PageSection {
-                #[watch]
-                set_visible: model.visible_count(GpuStatDisplay::Digits) > 0,
+            gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
 
-                append_child = &gtk::FlowBox {
-                    set_orientation: gtk::Orientation::Horizontal,
-                    set_column_spacing: 10,
-                    set_row_spacing: 10,
+                #[local_ref]
+                values -> gtk::FlowBox {
                     set_homogeneous: true,
-
-                    #[watch]
-                    set_max_children_per_line: model.columns(GpuStatDisplay::Digits),
+                    set_min_children_per_line: VALUES_PER_LINE,
+                    set_max_children_per_line: VALUES_PER_LINE,
                     set_selection_mode: gtk::SelectionMode::None,
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "throttling"),
-                        #[watch]
-                        set_value: formatting::fmt_throttling_text(&model.stats),
-                    } -> throttling_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::Throttling),
-                    },
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "gpu-clock-target"),
-                        #[watch]
-                        set_value: format_current_gfxclk(model.stats.clockspeed.target_gpu_clockspeed),
-                    } -> clockspeed_target_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::GpuClockTarget),
-                    },
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "gpu-voltage"),
-                        #[watch]
-                        set_value: format!("{} V", Mono::float(model.stats.voltage.gpu.unwrap_or(0) as f64 / 1000f64, 3)),
-                    } -> gpu_voltage_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::GpuVoltage),
-                    },
-
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "gpu-temp"),
-                        #[watch]
-                        set_value: if primary_temperatures.is_empty() {
-                            fl!(I18N, "no-sensors-found")
-                        } else {
-                            primary_temperatures.join(", ")
-                        },
-                    } -> basic_temps_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::Temperature) && secondary_temperatures.is_empty(),
-                    },
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "gpu-temp"),
-                        #[watch]
-                        set_value: if primary_temperatures.is_empty() {
-                            "N/A".to_owned()
-                        } else {
-                            primary_temperatures.join(", ")
-                        },
-
-                        set_icon: "go-down-symbolic".to_string(),
-
-                        #[name = "secondary_temps_popover"]
-                        set_popover = &gtk::Popover {
-                            gtk::Label {
-                                set_margin_all: 10,
-                                set_selectable: false,
-                                set_use_markup: true,
-                                set_attributes: Some(&AttrList::from_str("0 -1 weight bold").unwrap()),
-
-                                #[watch]
-                                set_label: &secondary_temperatures.join("\n"),
-                            },
-                        },
-
-                        connect_clicked[secondary_temps_popover] => move |_| {
-                            secondary_temps_popover.popup();
-                        },
-                    } -> full_temps_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::Temperature) && !secondary_temperatures.is_empty(),
-                    },
-
-                    append_child = &InfoRow {
-                        set_name: fl!(I18N, "extra-clocks"),
-                        set_max_value_width_chars: 40,
-                        #[watch]
-                        set_value: extra_clocks.join(", "),
-
-                        set_icon: "go-down-symbolic".to_string(),
-
-                        #[name = "secondary_clocks_popover"]
-                        set_popover = &gtk::Popover {
-                            gtk::Label {
-                                set_margin_all: 10,
-                                set_selectable: false,
-                                set_use_markup: true,
-                                set_attributes: Some(&AttrList::from_str("0 -1 weight bold").unwrap()),
-
-                                #[watch]
-                                set_label: &extra_clocks.join("\n"),
-                            },
-                        },
-
-                        connect_clicked[secondary_clocks_popover] => move |_| {
-                            secondary_clocks_popover.popup();
-                        },
-                    } -> extra_clocks_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::ExtraClocks),
-                    },
+                    #[watch]
+                    set_visible: !model.values.is_empty(),
                 },
-            },
 
-            PageSection {
-                #[watch]
-                set_visible: model.visible_count(GpuStatDisplay::LevelBar) > 0,
-
-                append_child = &gtk::FlowBox {
-                    set_orientation: gtk::Orientation::Horizontal,
-                    set_column_spacing: 10,
+                #[local_ref]
+                details -> gtk::FlowBox {
                     set_homogeneous: true,
                     #[watch]
-                    set_max_children_per_line: model.columns(GpuStatDisplay::LevelBar),
+                    set_min_children_per_line: model.details_per_line(),
+                    #[watch]
+                    set_max_children_per_line: model.details_per_line(),
                     set_selection_mode: gtk::SelectionMode::None,
+                    #[watch]
+                    set_visible: model.has_details(),
 
-                    append_child = &InfoRowLevel {
-                        #[watch]
-                        set_name: {
-                            if model.stats.clockspeed.gpu_clockspeed.is_some()
-                                && model.stats.clockspeed.target_gpu_clockspeed.is_some() {
-                                    fl!(I18N, "gpu-clock-avg")
-                                } else {
-                                    fl!(I18N, "gpu-clock")
-                                }
+                    append_child = &InfoRow {
+                        set_name: if model.stats_to_show.contains(&GpuStat::ExtraClocks) {
+                            fl!(I18N, "extra-clocks")
+                        } else {
+                            fl!(I18N, "stat-other-temperatures")
                         },
                         #[watch]
-                        set_value: formatting::fmt_clockspeed(
-                            model.stats.clockspeed.gpu_clockspeed,
-                            1.0,
-                        ),
-                        #[watch]
-                        set_level_value: {
-                            match (&model.stats.clockspeed.gpu_clockspeed, model.max_gpu_clock, model.min_gpu_clock) {
-                                (Some(cur), Some(max), Some(min)) if max > min => {
-                                    (cur.saturating_sub(min) as f64) / (max.saturating_sub(min) as f64)
-                                }
-                                _ => 0.0,
-                            }
+                        set_value: model
+                            .extra
+                            .iter()
+                            .map(|ExtraStatItem(item)| format!("{}: {}", item.name, item.value))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        set_icon: "go-down-symbolic".to_owned(),
+
+                        #[name = "extra_popover"]
+                        set_popover = &gtk::Popover {
+                            model.extra.widget().clone() -> gtk::ListBox {
+                                set_selection_mode: gtk::SelectionMode::None,
+                            },
                         },
-                        set_value_size_group: &value_size_group,
-                    } -> gpu_clock_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::GpuClock),
-                    },
 
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "vram-clock"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: formatting::fmt_clockspeed(
-                            model.stats.clockspeed.vram_clockspeed,
-                            model.vram_clock_ratio,
-                        ),
-                        #[watch]
-                        set_level_value: {
-                            match (&model.stats.clockspeed.vram_clockspeed, model.max_vram_clock, model.min_vram_clock) {
-                                (Some(cur), Some(max), Some(min)) if max > min => {
-                                    (cur.saturating_sub(min) as f64) / (max.saturating_sub(min) as f64)
-                                }
-                                _ => 0.0,
-                            }
-                        }
-                    } -> vram_clock_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::VramClock),
-                    },
-
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "gpu-usage"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: format!("{}%", Mono::uint(model.stats.busy_percent.unwrap_or(0))),
-                        #[watch]
-                        set_level_value: model.stats.busy_percent.unwrap_or(0) as f64 / 100.0,
-                    } -> gpu_usage_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::GpuUsage),
-                    },
-
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "vram-usage"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: formatting::fmt_human_bytes(
-                            model.stats.vram.used.unwrap_or(0),
-                            Some(formatting::ByteUnit::Gibibyte),
-                        ),
-                        #[watch]
-                        set_level_value: model
-                            .stats
-                            .vram
-                            .used
-                            .zip(model.stats.vram.total)
-                            .map(|(used, total)| used as f64 / total as f64)
-                            .unwrap_or(0.0),
-                    } -> vram_usage_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::VramUsage),
-                    },
-
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "gtt-usage"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: formatting::fmt_human_bytes(
-                            model.stats.vram.gtt_used.unwrap_or(0),
-                            Some(formatting::ByteUnit::Gibibyte),
-                        ),
-                        #[watch]
-                        set_level_value: model
-                            .stats
-                            .vram
-                            .gtt_used
-                            .zip(model.stats.vram.gtt_total_usable)
-                            .map(|(used, total)| used as f64 / total as f64)
-                            .unwrap_or(0.0),
-                    } -> gtt_usage_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::GttUsage),
-                    },
-
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "power-usage"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: {
-                            let PowerStats {
-                                average: power_average,
-                                current: power_current,
-                                ..
-                            } = model.stats.power;
-
-                            let power_current = power_current
-                                .filter(|value| *value != 0.0)
-                                .or(power_average);
-
-                            format!(
-                                "{} {}",
-                                Mono::float(power_current.unwrap_or(0.0), 1),
-                                fl!(I18N, "watt")
-                            )
+                        connect_clicked[extra_popover] => move |_| {
+                            extra_popover.popup();
                         },
+                    } -> extra_item: gtk::FlowBoxChild {
+                        set_halign: gtk::Align::Start,
                         #[watch]
-                        set_level_value: {
-                            let PowerStats {
-                                average: power_average,
-                                current: power_current,
-                                cap_current: power_cap_current,
-                                ..
-                            } = model.stats.power;
-
-                            let power_current = power_current
-                                .filter(|value| *value != 0.0)
-                                .or(power_average);
-
-                            let power_cap_current = power_cap_current
-                                .filter(|value| *value != 0.0);
-
-                            power_current
-                                .zip(power_cap_current)
-                                .map(|(current, cap)| current / cap)
-                                .unwrap_or(0.0)
-                        },
-                    } -> power_usage_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::PowerUsage),
-                    },
-
-                    append_child = &InfoRowLevel {
-                        set_name: fl!(I18N, "fan-speed"),
-                        set_value_size_group: &value_size_group,
-                        #[watch]
-                        set_value: formatting::fmt_fan_speed(&model.stats, true)
-                            .unwrap_or_else(|| fl!(I18N, "no-fan-detected")),
-                        #[watch]
-                        set_level_value: model.stats.fan.pwm_current.map(f64::from).unwrap_or(0.0),
-                    } -> fan_speed_item: gtk::FlowBoxChild {
-                        #[watch]
-                        set_visible: model.shows(GpuStat::FanSpeed),
+                        set_visible: !model.extra.is_empty(),
                     },
                 },
             },
@@ -349,160 +109,364 @@ impl relm4::SimpleComponent for GpuStatsSection {
     }
 
     fn init(
-        config: Self::Init,
+        stats_to_show: Self::Init,
         root: Self::Root,
         _sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let value_size_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-
-        let (primary_temperatures, secondary_temperatures): (Vec<String>, Vec<String>) =
-            (Vec::new(), Vec::new());
-        let extra_clocks: Vec<String> = Vec::new();
-
         let model = Self {
-            stats_to_show: config.stats,
-            stats: Arc::new(DeviceStats::default()),
+            stats_to_show,
             vram_clock_ratio: 1.0,
-            max_gpu_clock: None,
-            max_vram_clock: None,
-            min_gpu_clock: None,
-            min_vram_clock: None,
+            values: FactoryVecDeque::builder().launch_default().detach(),
+            details: FactoryVecDeque::builder().launch_default().detach(),
+            extra: FactoryVecDeque::builder().launch_default().detach(),
         };
-
+        let values = model.values.widget();
+        let details = model.details.widget();
         let widgets = view_output!();
 
-        ComponentParts { widgets, model }
+        ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: relm4::ComponentSender<Self>) {
+    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>) {
         match msg {
-            GpuStatsSectionMsg::Info(info) => {
-                self.vram_clock_ratio = info.vram_clock_ratio();
-            }
+            GpuStatsSectionMsg::VramClockRatio(ratio) => self.vram_clock_ratio = ratio,
             GpuStatsSectionMsg::Stats(stats) => {
-                self.stats = stats;
+                let (mut values, mut details, mut extra) = (vec![], vec![], vec![]);
+                for stat in &self.stats_to_show {
+                    match stat.display() {
+                        GpuStatDisplay::Value => &mut values,
+                        GpuStatDisplay::Details => &mut details,
+                        GpuStatDisplay::Extra => &mut extra,
+                    }
+                    .extend(stat.items(&stats, self.vram_clock_ratio));
+                }
+                update_items(&mut self.values, values);
+                update_items(&mut self.details, details);
+                update_items(&mut self.extra, extra);
             }
-            GpuStatsSectionMsg::PowerStates(pstates) => {
-                self.max_gpu_clock = pstates.max_gpu_clock();
-                self.max_vram_clock = pstates.max_vram_clock();
-                self.min_gpu_clock = pstates.min_gpu_clock();
-                self.min_vram_clock = pstates.min_vram_clock();
-            }
-        }
-    }
-
-    fn pre_view(&self) {
-        let (primary_temperatures, secondary_temperatures) =
-            formatting::fmt_temperature_text(&model.stats);
-
-        let extra_clocks = extra_clocks(&model.stats);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct GpuStatsSectionConfig {
-    pub stats: HashSet<GpuStat>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GpuStat {
-    Throttling,
-    GpuClockTarget,
-    GpuVoltage,
-    Temperature,
-    GpuClock,
-    VramClock,
-    ExtraClocks,
-    GpuUsage,
-    VramUsage,
-    GttUsage,
-    PowerUsage,
-    FanSpeed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GpuStatDisplay {
-    Digits,
-    LevelBar,
-}
-
-impl GpuStat {
-    /// Exhaustive on purpose: a new stat does not compile until it has been
-    /// given a display.
-    fn display(self) -> GpuStatDisplay {
-        match self {
-            Self::Throttling
-            | Self::GpuClockTarget
-            | Self::GpuVoltage
-            | Self::Temperature
-            | Self::ExtraClocks => GpuStatDisplay::Digits,
-            Self::GpuClock
-            | Self::VramClock
-            | Self::GpuUsage
-            | Self::VramUsage
-            | Self::GttUsage
-            | Self::PowerUsage
-            | Self::FanSpeed => GpuStatDisplay::LevelBar,
         }
     }
 }
 
 impl GpuStatsSection {
-    /// Whether a stat is both configured to be shown and reported by this GPU.
-    fn shows(&self, stat: GpuStat) -> bool {
-        self.stats_to_show.contains(&stat) && self.has_data_for(stat)
-    }
-
-    fn has_data_for(&self, stat: GpuStat) -> bool {
-        match stat {
-            // Rendered with a placeholder when unavailable
-            GpuStat::Throttling | GpuStat::Temperature | GpuStat::VramUsage | GpuStat::FanSpeed => {
-                true
-            }
-            GpuStat::GpuClockTarget => self.stats.clockspeed.target_gpu_clockspeed.is_some(),
-            GpuStat::GpuVoltage => self.stats.voltage.gpu.is_some(),
-            GpuStat::GpuClock => self.stats.clockspeed.gpu_clockspeed.is_some(),
-            GpuStat::VramClock => self.stats.clockspeed.vram_clockspeed.is_some(),
-            GpuStat::GpuUsage => self.stats.busy_percent.is_some(),
-            GpuStat::GttUsage => self.stats.vram.gtt_used.is_some(),
-            GpuStat::PowerUsage => {
-                self.stats.power.average.is_some() || self.stats.power.current.is_some()
-            }
-            GpuStat::ExtraClocks => !self.stats.clockspeed.sensors.is_empty(),
-        }
-    }
-
-    fn visible_count(&self, display: GpuStatDisplay) -> u32 {
+    pub fn has_data(&self, stats: &DeviceStats) -> bool {
         self.stats_to_show
             .iter()
-            .filter(|stat| stat.display() == display && self.has_data_for(**stat))
-            .count() as u32
+            .any(|stat| !stat.items(stats, self.vram_clock_ratio).is_empty())
     }
 
-    fn columns(&self, display: GpuStatDisplay) -> u32 {
-        self.visible_count(display).clamp(1, 3)
+    fn has_details(&self) -> bool {
+        !self.details.is_empty() || !self.extra.is_empty()
     }
-}
 
-pub fn format_current_gfxclk(value: Option<u64>) -> String {
-    if let Some(v) = value {
-        // if the APU/GPU does not actually support current_gfxclk,
-        // the value will be `u16::MAX (65535)`
-        if v >= u16::MAX as u64 || v == 0 {
-            fl!(I18N, "missing-stat")
+    fn details_per_line(&self) -> u32 {
+        if self.details.is_empty() || self.extra.is_empty() {
+            1
         } else {
-            formatting::fmt_clockspeed(Some(v), 1.0)
+            DETAILS_PER_LINE
         }
-    } else {
-        fl!(I18N, "missing-stat")
     }
 }
 
-fn extra_clocks(stats: &DeviceStats) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuStat {
+    GpuClock,
+    GpuClockTarget,
+    GpuVoltage,
+    GpuUsage,
+    ExtraClocks,
+    Throttling,
+    VramClock,
+    VramUsage,
+    /// Takes the place of `VramUsage` on GPUs which don't report a VRAM clock.
+    VramUsageWithoutClock,
+    PowerUsage,
+    Temperature,
+    OtherTemperatures,
+    FanSpeed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GpuStatDisplay {
+    Value,
+    Details,
+    Extra,
+}
+
+impl GpuStat {
+    fn display(self) -> GpuStatDisplay {
+        match self {
+            Self::Throttling => GpuStatDisplay::Details,
+            Self::ExtraClocks | Self::OtherTemperatures => GpuStatDisplay::Extra,
+            Self::GpuClock
+            | Self::GpuClockTarget
+            | Self::GpuVoltage
+            | Self::GpuUsage
+            | Self::VramClock
+            | Self::VramUsage
+            | Self::VramUsageWithoutClock
+            | Self::PowerUsage
+            | Self::Temperature
+            | Self::FanSpeed => GpuStatDisplay::Value,
+        }
+    }
+
+    fn items(self, stats: &DeviceStats, vram_clock_ratio: f64) -> Vec<StatItem> {
+        let clocks = &stats.clockspeed;
+        let has_vram_clock = clocks.vram_clockspeed.is_some();
+
+        let items = match self {
+            Self::GpuClock => vec![clocks.gpu_clockspeed.map(|clock| {
+                StatItem::new(
+                    fl!(I18N, "stat-clock"),
+                    formatting::fmt_clockspeed(Some(clock), 1.0),
+                )
+            })],
+            Self::GpuClockTarget => vec![clocks.target_gpu_clockspeed.map(|clock| {
+                StatItem::new(
+                    fl!(I18N, "stat-target-clock"),
+                    formatting::fmt_current_gfxclk(clock),
+                )
+            })],
+            Self::GpuVoltage => vec![stats.voltage.gpu.map(|voltage| {
+                StatItem::new(
+                    fl!(I18N, "voltage"),
+                    format!("{} {}", Mono::uint(voltage), fl!(I18N, "mv")),
+                )
+            })],
+            Self::GpuUsage => vec![stats.busy_percent.map(|percent| {
+                StatItem::new(
+                    fl!(I18N, "stat-usage"),
+                    formatting::fmt_percent(f64::from(percent) / 100.0),
+                )
+            })],
+            Self::ExtraClocks => clocks
+                .sensors
+                .iter()
+                .map(|(name, clock)| {
+                    Some(StatItem::new(
+                        name.clone(),
+                        formatting::fmt_clockspeed(Some(*clock), 1.0),
+                    ))
+                })
+                .collect(),
+            Self::Throttling => vec![Some(StatItem {
+                name: fl!(I18N, "throttling"),
+                value: formatting::fmt_throttling_text(stats),
+                warning: stats
+                    .throttle_info
+                    .as_ref()
+                    .is_some_and(|info| !info.is_empty()),
+            })],
+            Self::VramClock => vec![clocks.vram_clockspeed.map(|clock| {
+                StatItem::new(
+                    fl!(I18N, "stat-clock"),
+                    formatting::fmt_clockspeed(Some(clock), vram_clock_ratio),
+                )
+            })],
+            Self::VramUsage if has_vram_clock => {
+                vram_usage(stats, fl!(I18N, "stat-allocated"), fl!(I18N, "stat-usage"))
+            }
+            Self::VramUsageWithoutClock if !has_vram_clock => vram_usage(
+                stats,
+                fl!(I18N, "vram-section"),
+                fl!(I18N, "stat-vram-usage"),
+            ),
+            Self::VramUsage | Self::VramUsageWithoutClock => vec![],
+            Self::PowerUsage => power_usage(stats),
+            Self::Temperature
+                if stats
+                    .temps
+                    .values()
+                    .all(|entry| entry.value.current.is_none()) =>
+            {
+                vec![Some(StatItem::new(
+                    fl!(I18N, "gpu-temp"),
+                    fl!(I18N, "no-sensors-found"),
+                ))]
+            }
+            Self::Temperature => temperatures(stats, true),
+            Self::OtherTemperatures => temperatures(stats, false),
+            Self::FanSpeed => vec![Some(StatItem::new(
+                fl!(I18N, "stat-fan"),
+                formatting::fmt_fan_speed(stats, true)
+                    .unwrap_or_else(|| fl!(I18N, "no-fan-detected")),
+            ))],
+        };
+
+        items.into_iter().flatten().collect()
+    }
+}
+
+fn vram_usage(
+    stats: &DeviceStats,
+    allocated_name: String,
+    usage_name: String,
+) -> Vec<Option<StatItem>> {
+    let vram = &stats.vram;
+
+    vec![
+        vram.used
+            .map(|used| StatItem::new(allocated_name, formatting::fmt_gibibytes(used))),
+        vram.used
+            .zip(vram.total.filter(|total| *total != 0))
+            .map(|(used, total)| {
+                StatItem::new(
+                    usage_name,
+                    formatting::fmt_percent(used as f64 / total as f64),
+                )
+            }),
+        vram.gtt_used
+            .map(|used| StatItem::new("GTT".to_owned(), formatting::fmt_gibibytes(used))),
+    ]
+}
+
+fn power_usage(stats: &DeviceStats) -> Vec<Option<StatItem>> {
+    let power = &stats.power;
+    let draw = power
+        .current
+        .filter(|value| *value != 0.0)
+        .or(power.average)
+        .or(power.current);
+
+    vec![
+        draw.map(|draw| {
+            StatItem::new(
+                fl!(I18N, "stat-power-draw"),
+                format!("{} {}", Mono::float(draw, 1), fl!(I18N, "watt")),
+            )
+        }),
+        draw.zip(power.cap_current.filter(|value| *value != 0.0))
+            .map(|(draw, limit)| {
+                StatItem::new(
+                    fl!(I18N, "stat-usage"),
+                    formatting::fmt_percent(draw / limit),
+                )
+            }),
+    ]
+}
+
+fn temperatures(stats: &DeviceStats, primary: bool) -> Vec<Option<StatItem>> {
+    let all_primary = stats.temps.len() <= PRIMARY_TEMP_THRESHOLD;
+
     stats
-        .clockspeed
-        .sensors
+        .temps
         .iter()
-        .map(|(name, value)| format!("{name}: {}", formatting::fmt_clockspeed(Some(*value), 1.0)))
-        .collect::<Vec<_>>()
+        .filter(|(_, entry)| (all_primary || entry.primary) == primary)
+        .map(|(key, entry)| {
+            Some(StatItem::new(
+                formatting::human_temperature_key(key),
+                format!("{}°C", Mono::float(entry.value.current?, 0)),
+            ))
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+struct StatItem {
+    name: String,
+    value: String,
+    warning: bool,
+}
+
+impl StatItem {
+    fn new(name: String, value: String) -> Self {
+        Self {
+            name,
+            value,
+            warning: false,
+        }
+    }
+}
+
+#[relm4::factory]
+impl FactoryComponent for StatItem {
+    type ParentWidget = gtk::FlowBox;
+    type Init = Self;
+    type Input = ();
+    type Output = ();
+    type CommandOutput = ();
+
+    view! {
+        InfoRow {
+            set_valign: gtk::Align::Start,
+            #[watch]
+            set_name: self.name.clone(),
+            #[watch]
+            set_value: self.value.clone(),
+            #[watch]
+            set_value_css_classes: if self.warning { &[css::WARNING] } else { &[] },
+            #[watch]
+            set_tooltip_markup: Some(&self.value),
+        }
+    }
+
+    fn init_model(init: Self::Init, _index: &DynamicIndex, _sender: FactorySender<Self>) -> Self {
+        init
+    }
+}
+
+struct ExtraStatItem(StatItem);
+
+impl From<StatItem> for ExtraStatItem {
+    fn from(item: StatItem) -> Self {
+        Self(item)
+    }
+}
+
+#[relm4::factory]
+impl FactoryComponent for ExtraStatItem {
+    type ParentWidget = gtk::ListBox;
+    type Init = StatItem;
+    type Input = ();
+    type Output = ();
+    type CommandOutput = ();
+
+    view! {
+        gtk::ListBoxRow {
+            set_activatable: false,
+            set_selectable: false,
+
+            gtk::Box {
+                set_spacing: 20,
+                set_margin_all: 5,
+
+                gtk::Label {
+                    set_hexpand: true,
+                    set_halign: gtk::Align::Start,
+                    add_css_class: css::DIM_LABEL,
+                    #[watch]
+                    set_label: &self.0.name,
+                },
+
+                gtk::Label {
+                    set_use_markup: true,
+                    #[watch]
+                    set_label: &self.0.value,
+                },
+            }
+        }
+    }
+
+    fn init_model(init: Self::Init, _index: &DynamicIndex, _sender: FactorySender<Self>) -> Self {
+        Self(init)
+    }
+}
+
+fn update_items<T>(items: &mut FactoryVecDeque<T>, new_items: Vec<StatItem>)
+where
+    T: FactoryComponent<Init = StatItem, Index = DynamicIndex> + From<StatItem>,
+{
+    let mut items = items.guard();
+    while items.len() > new_items.len() {
+        items.pop_back();
+    }
+    for (index, new_item) in new_items.into_iter().enumerate() {
+        match items.get_mut(index) {
+            Some(item) => *item = new_item.into(),
+            None => {
+                items.push_back(new_item);
+            }
+        }
+    }
 }
