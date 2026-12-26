@@ -285,8 +285,8 @@ impl PowerFrame {
             .power
             .current
             .filter(|value| *value != 0.0)
-            .or(stats.power.average);
-        let limit = stats.power.cap_current.filter(|value| *value != 0.0);
+            .or(stats.power.average)
+            .or(stats.power.current);
 
         let stats = Stats {
             values: [
@@ -296,12 +296,13 @@ impl PowerFrame {
                         format!("{} {}", Mono::float(draw, 1), fl!(I18N, "watt")),
                     )
                 }),
-                draw.zip(limit).map(|(draw, limit)| {
-                    Stat::new(
-                        fl!(I18N, "stat-usage"),
-                        formatting::fmt_percent(draw / limit),
-                    )
-                }),
+                draw.zip(stats.power.cap_current.filter(|value| *value != 0.0))
+                    .map(|(draw, limit)| {
+                        Stat::new(
+                            fl!(I18N, "stat-usage"),
+                            formatting::fmt_percent(draw / limit),
+                        )
+                    }),
             ]
             .into_iter()
             .flatten()

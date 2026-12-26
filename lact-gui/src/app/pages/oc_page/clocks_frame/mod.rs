@@ -531,12 +531,20 @@ impl ClocksFrame {
                     .vram
                     .used
                     .map(|used| Stat::new(allocated_title, fmt_gibibytes(used))),
-                stats.vram.used.zip(stats.vram.total).map(|(used, total)| {
-                    Stat::new(
-                        usage_title,
-                        formatting::fmt_percent(used as f64 / total as f64),
-                    )
-                }),
+                stats
+                    .vram
+                    .used
+                    .zip(stats.vram.total.filter(|total| *total != 0))
+                    .map(|(used, total)| {
+                        Stat::new(
+                            usage_title,
+                            formatting::fmt_percent(used as f64 / total as f64),
+                        )
+                    }),
+                stats
+                    .vram
+                    .gtt_used
+                    .map(|used| Stat::new("GTT".to_owned(), fmt_gibibytes(used))),
             ]
         };
         let has_vram_clock = stats.clockspeed.vram_clockspeed.is_some();
@@ -614,12 +622,6 @@ impl ClocksFrame {
                     fl!(I18N, "stat-allocated"),
                     fl!(I18N, "stat-usage"),
                 ));
-                values.push(
-                    stats
-                        .vram
-                        .gtt_used
-                        .map(|used| Stat::new("GTT".to_owned(), fmt_gibibytes(used))),
-                );
 
                 Stats {
                     values: values.into_iter().flatten().collect(),
