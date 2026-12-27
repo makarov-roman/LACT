@@ -464,11 +464,12 @@ impl AsyncComponent for AppModel {
                     process_monitor_page.widget().clone().upcast(),
                 ),
                 PageEntry {
-                    id: PageId::Graphs,
-                    title: fl!(I18N, "historical-data-title"),
-                    content: graphs_page.widget().clone().upcast(),
-                    header_end: Some(graphs_page.widgets().header_actions.clone().upcast()),
                     clamped: false,
+                    ..PageEntry::new(
+                        PageId::Graphs,
+                        fl!(I18N, "historical-data-title"),
+                        graphs_page.widget().clone().upcast(),
+                    )
                 },
             ],
             parent: root.clone(),
@@ -931,6 +932,25 @@ impl AppModel {
             AppMsg::ResetConfigConfirmed => {
                 self.daemon_client.reset_config().await?;
                 sender.input(AppMsg::ReloadData { full: true });
+            }
+            AppMsg::ResetGraphs => {
+                root.present();
+                self.info_dialog
+                    .emit(InfoDialogMsg::Show(Box::new(InfoDialogData {
+                        id: InfoDialogId::ResetGraphsConfirmation,
+                        heading: fl!(I18N, "reset-all-graphs-tooltip"),
+                        body: fl!(I18N, "reset-graphs-description"),
+                        confirmation: Some(InfoDialogConfirmation {
+                            confirm_label: fl!(I18N, "reset-button"),
+                            cancel_label: fl!(I18N, "cancel"),
+                            appearance: adw::ResponseAppearance::Destructive,
+                            confirm_msg: AppMsg::ResetGraphsConfirmed,
+                        }),
+                        ..Default::default()
+                    })));
+            }
+            AppMsg::ResetGraphsConfirmed => {
+                self.graphs_page.emit(GraphsPageMsg::ResetPlots);
             }
             AppMsg::FetchProcessList => {
                 if widgets.root_stack.visible_child_name().as_deref()

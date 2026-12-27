@@ -2,18 +2,22 @@ pub mod plot;
 mod plot_component;
 mod plots_bin;
 pub mod stat;
+pub mod stats_table;
 
-use crate::app::pages::graphs_page::plots_bin::PlotsBin;
-use crate::app::{APP_BROKER, msg::AppMsg};
+use crate::app::{
+    APP_BROKER, components::checkbox_button::CheckboxButton, msg::AppMsg,
+    pages::graphs_page::plots_bin::PlotsBin, utils::formatting::fmt_duration,
+};
 use crate::{CONFIG, I18N};
 use adw::prelude::*;
 use anyhow::Context;
 use i18n_embed_fl::fl;
+use jiff::SignedDuration;
 use lact_schema::DeviceStats;
 use plot_component::{PlotComponent, PlotComponentConfig, PlotComponentMsg};
 use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmWidgetExt,
-    binding::{BoolBinding, ConnectBinding, F64Binding},
+    binding::{ConnectBinding, F64Binding},
     css,
     prelude::{DynamicIndex, FactoryVecDeque},
 };
@@ -21,21 +25,25 @@ use relm4_components::save_dialog::{
     SaveDialog, SaveDialogMsg, SaveDialogResponse, SaveDialogSettings,
 };
 use stat::{StatType, StatsData};
+use stats_table::{StatsTable, StatsTableMsg};
 use std::{
+    cell::Cell,
     fs::File,
     io::{BufWriter, Write},
     path::Path,
+    rc::Rc,
     sync::{Arc, RwLock},
 };
 
 pub struct GraphsPage {
     time_period_seconds_adj: gtk::Adjustment,
     gpu_id: Option<String>,
-    edit_mode: BoolBinding,
+    show_stats_table: bool,
     plots_per_row: F64Binding,
     vram_clock_ratio: f64,
     plots: FactoryVecDeque<PlotComponent>,
     stats_data: Arc<RwLock<StatsData>>,
+    stats_table: relm4::Controller<StatsTable>,
 }
 
 #[derive(Debug)]
@@ -46,12 +54,14 @@ pub enum GraphsPageMsg {
         selected_gpu_id: Option<String>,
     },
     VramClockRatio(f64),
-    NotifyEditing,
     NotifyPlotsPerRow,
     SwapPlots(DynamicIndex, DynamicIndex),
     RemovePlot(DynamicIndex),
     AddPlot,
     SetConfig(Vec<Vec<StatType>>),
+    ResetPlots,
+    ClearData,
+    ShowStatsTable(bool),
     SaveConfig,
     ExportData,
 }
@@ -68,76 +78,154 @@ impl relm4::Component for GraphsPage {
         gtk::Box {
             set_orientation: gtk::Orientation::Vertical,
             set_margin_all: 10,
+            set_spacing: 10,
 
-            gtk::Revealer {
-                #[watch]
-                set_reveal_child: model.edit_mode.value(),
+            gtk::Box {
+                set_spacing: 10,
+
+                #[name = "graphs_menu_button"]
+                gtk::MenuButton {
+                    set_label: &fl!(I18N, "graphs"),
+
+                    #[wrap(Some)]
+                    set_popover = &gtk::Popover {
+                        gtk::Box {
+                            set_orientation: gtk::Orientation::Vertical,
+                            set_spacing: 10,
+                            set_margin_all: 10,
+
+                            gtk::Box {
+                                set_spacing: 10,
+
+                                gtk::Label {
+                                    set_label: &fl!(I18N, "graphs-per-row"),
+                                    set_hexpand: true,
+                                    set_xalign: 0.0,
+                                },
+
+                                gtk::SpinButton {
+                                    set_numeric: true,
+                                    set_snap_to_ticks: true,
+                                    set_range: (1.0, 5.0),
+                                    set_increments: (1.0, 1.0),
+                                    bind: &model.plots_per_row,
+                                    connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                                },
+                            },
+
+                            gtk::Box {
+                                set_spacing: 10,
+
+                                gtk::Label {
+                                    set_label: &fl!(I18N, "time-period-seconds"),
+                                    set_hexpand: true,
+                                    set_xalign: 0.0,
+                                },
+
+                                gtk::SpinButton {
+                                    set_adjustment: &model.time_period_seconds_adj,
+                                    connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                                },
+                            },
+
+                            gtk::Box {
+                                set_spacing: 10,
+                                set_homogeneous: true,
+
+                                gtk::Button {
+                                    set_label: &fl!(I18N, "add-graph"),
+                                    connect_clicked => GraphsPageMsg::AddPlot,
+                                },
+
+                                gtk::Button {
+                                    set_label: &fl!(I18N, "default-button"),
+                                    set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
+                                    add_css_class: css::DESTRUCTIVE_ACTION,
+                                    connect_clicked[graphs_menu_button] => move |_| {
+                                        graphs_menu_button.popdown();
+                                        APP_BROKER.send(AppMsg::ResetGraphs);
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+
                 gtk::Box {
-                    set_orientation: gtk::Orientation::Horizontal,
                     set_spacing: 10,
-                    set_margin_bottom: 10,
+                    set_hexpand: true,
                     set_halign: gtk::Align::End,
 
                     gtk::Label {
-                        set_label: &fl!(I18N, "graphs-per-row"),
-                    },
-
-                    gtk::SpinButton {
-                        set_numeric: true,
-                        set_snap_to_ticks: true,
-                        set_range: (1.0, 5.0),
-                        set_increments: (1.0, 1.0),
-                        bind: &model.plots_per_row,
-                        connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
-                    },
-
-                    gtk::Label {
-                        set_label: &fl!(I18N, "time-period-seconds"),
-                    },
-
-                    gtk::SpinButton {
-                        set_adjustment: &model.time_period_seconds_adj,
-                        connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                        #[watch]
+                        set_label: &fl!(I18N, "collected-duration", duration = fmt_duration(model.collected_duration())),
+                        #[watch]
+                        set_visible: model.show_stats_table,
+                        add_css_class: css::DIM_LABEL,
+                        add_css_class: css::NUMERIC,
                     },
 
                     gtk::Button {
-                        set_label: &fl!(I18N, "default-button"),
-                        set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
-                        add_css_class: css::DESTRUCTIVE_ACTION,
-                        connect_clicked => GraphsPageMsg::SetConfig(default_plots()),
+                        set_label: &fl!(I18N, "clear-graphs-data"),
+                        set_tooltip: &fl!(I18N, "clear-graphs-data-tooltip"),
+                        connect_clicked => GraphsPageMsg::ClearData,
                     },
 
                     gtk::Button {
-                        set_icon_name: "list-add-symbolic",
-                        connect_clicked => GraphsPageMsg::AddPlot,
-                        set_tooltip: &fl!(I18N, "add-graph"),
+                        set_label: &fl!(I18N, "export-csv"),
+                        connect_clicked => GraphsPageMsg::ExportData,
                     },
-                }
-            },
 
-            #[local_ref]
-            plots_bin -> PlotsBin {
-                model.plots.widget() {
-                    set_row_spacing: 10,
-                    set_column_spacing: 10,
-                    set_column_homogeneous: true,
+                    #[template]
+                    CheckboxButton {
+                        set_label: Some(&fl!(I18N, "statistics")),
+                        set_active: model.show_stats_table,
+                        connect_toggled[sender] => move |button| {
+                            sender.input(GraphsPageMsg::ShowStatsTable(button.is_active()));
+                        },
+                    },
                 },
             },
-        },
 
-        #[name = "header_actions"]
-        gtk::Box {
-            set_spacing: 6,
+            gtk::Paned {
+                set_vexpand: true,
+                set_resize_end_child: false,
+                set_shrink_start_child: false,
+                set_shrink_end_child: false,
 
-            gtk::ToggleButton {
-                set_label: &fl!(I18N, "edit-graphs"),
-                bind: &model.edit_mode,
-                connect_active_notify => GraphsPageMsg::NotifyEditing,
-            },
+                // The position is counted from the left, so the width of the table
+                // can only be restored once the total width is known.
+                connect_max_position_notify[pending_table_width] => move |paned| {
+                    if let Some(width) = pending_table_width.take() {
+                        paned.set_position(paned.width() - width);
+                    }
+                },
+                connect_position_notify => move |paned| {
+                    if pending_table_width.get().is_none() {
+                        CONFIG.write().stats_table_width = paned.width() - paned.position();
+                    }
+                },
 
-            gtk::Button {
-                set_label: &fl!(I18N, "export-csv"),
-                connect_clicked => GraphsPageMsg::ExportData,
+                #[wrap(Some)]
+                set_start_child = &gtk::ScrolledWindow {
+                    set_hscrollbar_policy: gtk::PolicyType::Never,
+                    set_margin_end: 5,
+
+                    #[local_ref]
+                    plots_bin -> PlotsBin {
+                        model.plots.widget() {
+                            set_row_spacing: 10,
+                            set_column_spacing: 10,
+                            set_column_homogeneous: true,
+                        },
+                    },
+                },
+
+                #[wrap(Some)]
+                set_end_child = &model.stats_table.widget().clone() -> gtk::ScrolledWindow {
+                    #[watch]
+                    set_visible: model.show_stats_table,
+                },
             },
         },
     }
@@ -164,16 +252,18 @@ impl relm4::Component for GraphsPage {
             .launch_default()
             .forward(sender.input_sender(), |x| x);
 
-        let edit_mode = BoolBinding::new(false);
+        let stats_table = StatsTable::builder().launch(stats_data.clone()).detach();
+        let pending_table_width = Rc::new(Cell::new(Some(CONFIG.read().stats_table_width)));
 
         let model = Self {
             time_period_seconds_adj,
             plots_per_row,
-            edit_mode,
+            show_stats_table: CONFIG.read().show_stats_table,
             plots,
             gpu_id: None,
             vram_clock_ratio: 1.0,
             stats_data,
+            stats_table,
         };
 
         let plots_bin = PlotsBin::new().unwrap(); // TODO error
@@ -215,9 +305,7 @@ impl relm4::Component for GraphsPage {
 
                 let mut data = self.stats_data.write().unwrap();
                 data.update(&stats, self.vram_clock_ratio);
-
-                let time_period_seconds = self.time_period_seconds_adj.value() * 1.1; // Leave some to avoid cutting off the graph
-                data.trim(jiff::SignedDuration::from_secs_f64(time_period_seconds));
+                data.trim();
             }
             GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();
@@ -227,14 +315,19 @@ impl relm4::Component for GraphsPage {
                     plots.push_back(PlotComponentConfig {
                         selected_stats: stats,
                         data: self.stats_data.clone(),
-                        edit_mode: self.edit_mode.clone(),
                         plots_per_row: self.plots_per_row.clone(),
                         time_period: self.time_period_seconds_adj.clone(),
                     });
                 }
             }
-            GraphsPageMsg::NotifyEditing => {
-                self.plots.broadcast(PlotComponentMsg::Redraw);
+            GraphsPageMsg::ResetPlots => {
+                sender.input(GraphsPageMsg::SetConfig(default_plots()));
+                sender.input(GraphsPageMsg::SaveConfig);
+            }
+            GraphsPageMsg::ClearData => self.stats_data.write().unwrap().clear_history(),
+            GraphsPageMsg::ShowStatsTable(show) => {
+                self.show_stats_table = show;
+                CONFIG.write().edit(|config| config.show_stats_table = show);
             }
             GraphsPageMsg::NotifyPlotsPerRow => {
                 self.update_plots_layout();
@@ -248,7 +341,6 @@ impl relm4::Component for GraphsPage {
                 self.plots.guard().push_back(PlotComponentConfig {
                     selected_stats: vec![],
                     data: self.stats_data.clone(),
-                    edit_mode: self.edit_mode.clone(),
                     plots_per_row: self.plots_per_row.clone(),
                     time_period: self.time_period_seconds_adj.clone(),
                 });
@@ -305,6 +397,10 @@ impl relm4::Component for GraphsPage {
             }
         }
 
+        if self.show_stats_table {
+            self.stats_table.emit(StatsTableMsg::Update);
+        }
+
         self.update_view(widgets, sender);
         self.queue_plots_draw();
     }
@@ -325,6 +421,16 @@ impl GraphsPage {
         for plot in plots {
             guard.push_back(plot.into_config());
         }
+    }
+
+    fn collected_duration(&self) -> SignedDuration {
+        let data = self.stats_data.read().unwrap();
+        SignedDuration::from_secs(
+            data.last_timestamp()
+                .unwrap_or_default()
+                .duration_since(data.first_timestamp().unwrap_or_default())
+                .as_secs(),
+        )
     }
 
     fn queue_plots_draw(&self) {

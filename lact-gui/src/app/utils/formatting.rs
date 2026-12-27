@@ -126,6 +126,10 @@ pub fn fmt_clockspeed(clock_mhz: Option<u64>, ratio: f64) -> String {
     )
 }
 
+pub fn fmt_duration(duration: jiff::SignedDuration) -> String {
+    format!("{duration:#}")
+}
+
 pub fn fmt_timestamp_to_dt(timestamp: jiff::Timestamp) -> String {
     fmt_timestamp_to_dt_with_tz(timestamp, jiff::tz::TimeZone::system())
 }

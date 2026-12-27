@@ -1,5 +1,8 @@
 use crate::app::{
-    pages::{PageId, graphs_page::stat::StatType},
+    pages::{
+        PageId,
+        graphs_page::{stat::StatType, stats_table::StatsColumn},
+    },
     utils::{color_scheme::AppColorScheme, styles::AppTheme},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -18,6 +21,12 @@ pub struct UiConfig {
     pub selected_gpu: Option<String>,
     pub plots_time_period: Option<u64>,
     pub plots_per_row: Option<u64>,
+    #[serde(default)]
+    pub show_stats_table: bool,
+    #[serde(default = "default_stats_table_width")]
+    pub stats_table_width: i32,
+    #[serde(default = "default_stats_table_columns")]
+    pub stats_table_columns: Vec<StatsColumn>,
     #[serde(
         default = "default_stats_poll_interval",
         deserialize_with = "deserialize_poll_interval"
@@ -44,6 +53,9 @@ impl Default for UiConfig {
             selected_gpu: None,
             plots_time_period: None,
             plots_per_row: None,
+            show_stats_table: false,
+            stats_table_width: default_stats_table_width(),
+            stats_table_columns: default_stats_table_columns(),
             stats_poll_interval_ms: default_stats_poll_interval(),
             gpus: HashMap::new(),
             theme: AppTheme::Automatic,
@@ -123,6 +135,14 @@ fn config_path() -> PathBuf {
 
 fn default_stats_poll_interval() -> i64 {
     500
+}
+
+fn default_stats_table_width() -> i32 {
+    510
+}
+
+fn default_stats_table_columns() -> Vec<StatsColumn> {
+    StatsColumn::DEFAULT.to_vec()
 }
 
 fn deserialize_poll_interval<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {

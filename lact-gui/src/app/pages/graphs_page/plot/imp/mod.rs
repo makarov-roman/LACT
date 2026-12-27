@@ -130,7 +130,11 @@ impl WidgetImpl for Plot {
 
         let started_at = Instant::now();
 
-        let series = data.get_series(&stats).collect_vec();
+        let series = data
+            .get_series(&stats, self.time_period_seconds.get())
+            .collect_vec();
+
+        let throttling = data.throttling_sections(self.time_period_seconds.get());
 
         let layout = PlotLayout::plan(
             (width, height),
@@ -194,7 +198,7 @@ impl WidgetImpl for Plot {
         let params = RenderParams {
             scale,
             series: &series,
-            throttling: data.throttling_sections(),
+            throttling,
             cursor,
             hovered_point,
         };
@@ -236,13 +240,7 @@ impl WidgetImpl for Plot {
         }
 
         if let Some(hovered) = hovered_point {
-            self.draw_hovered_legend(
-                snapshot,
-                hovered,
-                &series,
-                data.throttling_sections(),
-                &layout,
-            );
+            self.draw_hovered_legend(snapshot, hovered, &series, throttling, &layout);
         }
 
         let overlay_time = started_at.elapsed();

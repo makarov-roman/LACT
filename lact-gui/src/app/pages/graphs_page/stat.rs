@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use lact_schema::{DeviceStats, TemperatureKey};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,9 @@ pub struct ThrottlingSection {
 pub type StatSeriesRef<'a> = &'a [(Timestamp, f64)];
 
 impl StatsData {
+    /// How long the collected data is kept
+    const RETENTION_SECONDS: i64 = 3600;
+
     pub fn update(&mut self, stats: &DeviceStats, vram_clock_ratio: f64) {
         let timestamp = Timestamp::now();
         self.update_with_timestamp(stats, vram_clock_ratio, timestamp);
@@ -167,17 +170,31 @@ impl StatsData {
         self.stats.keys()
     }
 
-    pub fn throttling_sections(&self) -> &[ThrottlingSection] {
-        &self.throttling
+    /// Start of the last N seconds, with some extra to avoid cutting off the graph
+    fn period_start(&self, last_seconds: i64) -> Timestamp {
+        self.last_timestamp().unwrap_or_default()
+            - SignedDuration::from_secs_f64(last_seconds as f64 * 1.1)
+    }
+
+    pub fn throttling_sections(&self, last_seconds: i64) -> &[ThrottlingSection] {
+        let start = self.period_start(last_seconds);
+        let first_valid = self
+            .throttling
+            .partition_point(|section| section.end.is_some_and(|end| end < start));
+        &self.throttling[first_valid..]
     }
 
     pub fn get_series<'a>(
         &'a self,
         stats: &'a [StatType],
+        last_seconds: i64,
     ) -> impl Iterator<Item = (&'a StatType, StatSeriesRef<'a>)> {
-        stats
-            .iter()
-            .filter_map(|stat_type| Some((stat_type, self.stats.get(stat_type)?.as_slice())))
+        let start = self.period_start(last_seconds);
+        stats.iter().filter_map(move |stat_type| {
+            let data = self.stats.get(stat_type)?;
+            let first_valid = data.partition_point(|(timestamp, _)| *timestamp < start);
+            Some((stat_type, &data[first_valid..]))
+        })
     }
 
     pub fn all_stats(&self) -> &BTreeMap<StatType, Vec<(Timestamp, f64)>> {
@@ -205,12 +222,20 @@ impl StatsData {
         self.throttling.clear();
     }
 
-    pub fn trim(&mut self, period: jiff::SignedDuration) {
+    /// Removes the history, but keeps the current values
+    pub fn clear_history(&mut self) {
+        for data in self.stats.values_mut() {
+            data.drain(..data.len().saturating_sub(1));
+        }
+        self.throttling.clear();
+    }
+
+    pub fn trim(&mut self) {
         let Some(last_timestamp) = self.last_timestamp() else {
             return;
         };
 
-        let earliest = last_timestamp - period;
+        let earliest = last_timestamp - SignedDuration::from_secs(Self::RETENTION_SECONDS);
 
         for data in self.stats.values_mut() {
             let first_valid = data.partition_point(|(timestamp, _)| *timestamp < earliest);

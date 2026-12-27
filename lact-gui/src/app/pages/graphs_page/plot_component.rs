@@ -34,7 +34,6 @@ pub struct PlotComponent {
     stats: FactoryVecDeque<StatTypeRow>,
     plots_per_row: F64Binding,
     data: Arc<RwLock<StatsData>>,
-    edit_mode: BoolBinding,
     print_extra_info: BoolBinding,
     time_period: gtk::Adjustment,
     legend: FactoryVecDeque<LegendEntry>,
@@ -43,7 +42,6 @@ pub struct PlotComponent {
 pub struct PlotComponentConfig {
     pub selected_stats: Vec<StatType>,
     pub data: Arc<RwLock<StatsData>>,
-    pub edit_mode: BoolBinding,
     pub plots_per_row: F64Binding,
     pub time_period: gtk::Adjustment,
 }
@@ -65,6 +63,8 @@ impl relm4::factory::FactoryComponent for PlotComponent {
 
     view! {
         gtk::Frame {
+            add_css_class: "plot-frame",
+
             gtk::Overlay {
                 gtk::Box {
                     set_orientation: gtk::Orientation::Vertical,
@@ -74,17 +74,13 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_data: self.data.clone(),
                         set_margin_all: 10,
 
-                        #[watch]
-                        set_cursor: self.get_cursor().as_ref(),
+                        set_cursor_from_name: Some("grab"),
                         #[watch]
                         set_time_period_seconds: self.time_period.value() as i64,
                         #[watch]
                         set_colors: PlotColorScheme::current(),
 
                         set_stats: self.selected_stats(),
-
-                        #[watch]
-                        set_sensitive: !self.edit_mode.value(),
                     },
 
                     gtk::ScrolledWindow {
@@ -115,16 +111,9 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     set_margin_all: 20,
                     set_opacity: 0.9,
 
-                    gtk::ToggleButton {
-                        set_icon_name: "info-outline-symbolic",
-                        set_tooltip: &fl!(I18N, "plot-show-detailed-info"),
-                        bind: &self.print_extra_info,
-                    },
-
                     gtk::MenuButton {
-                        #[watch]
-                        set_visible: self.edit_mode.value(),
                         set_icon_name: "view-list-symbolic",
+                        add_css_class: "plot-edit-button",
                         set_tooltip: &fl!(I18N, "edit-graph-sensors"),
 
                         #[wrap(Some)]
@@ -144,9 +133,8 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     },
 
                     gtk::Button {
-                        #[watch]
-                        set_visible: self.edit_mode.value(),
                         set_icon_name: "edit-delete-symbolic",
+                        add_css_class: "plot-edit-button",
                         add_css_class: css::DESTRUCTIVE_ACTION,
                         set_tooltip: &fl!(I18N, "delete-graph"),
 
@@ -154,22 +142,22 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                             sender.output(GraphsPageMsg::RemovePlot(index.clone())).unwrap();
                         }
                     },
+
+                    gtk::ToggleButton {
+                        set_icon_name: "info-outline-symbolic",
+                        set_tooltip: &fl!(I18N, "plot-show-detailed-info"),
+                        bind: &self.print_extra_info,
+                    },
                 },
 
-                #[wrap(Clone::clone)]
-                add_controller = &gtk::DragSource {
-                    #[watch]
-                    set_actions: if self.edit_mode.value() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() },
+                add_controller = gtk::DragSource {
+                    set_actions: gdk::DragAction::MOVE,
 
-                    connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
-                        if edit_mode.value() {
-                            let paintable = gtk::WidgetPaintable::new(Some(&plot));
-                            drag_source.set_icon(Some(&paintable), 0, 0);
+                    connect_prepare[plot, index] => move |drag_source, _, _| {
+                        let paintable = gtk::WidgetPaintable::new(Some(&plot));
+                        drag_source.set_icon(Some(&paintable), 0, 0);
 
-                            Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
-                        } else {
-                            None
-                        }
+                        Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
                     }
                 },
 
@@ -234,7 +222,6 @@ impl relm4::factory::FactoryComponent for PlotComponent {
             stats,
             plots_per_row: init.plots_per_row,
             data: init.data,
-            edit_mode: init.edit_mode,
             print_extra_info,
             time_period: init.time_period,
             legend: FactoryVecDeque::builder().launch_default().detach(),
@@ -281,7 +268,7 @@ impl PlotComponent {
         let colors = widgets.plot.colors();
 
         let selected_stats = self.selected_stats();
-        let series = data.get_series(&selected_stats);
+        let series = data.get_series(&selected_stats, widgets.plot.time_period_seconds());
 
         let mut labels = series
             .into_iter()
@@ -309,7 +296,10 @@ impl PlotComponent {
             })
             .collect::<Vec<LegendLabel>>();
 
-        if let Some(section) = data.throttling_sections().last() {
+        if let Some(section) = data
+            .throttling_sections(widgets.plot.time_period_seconds())
+            .last()
+        {
             let text: Arc<str> = if section.end.is_some() {
                 "Throttling: None".into()
             } else {
@@ -337,14 +327,6 @@ impl PlotComponent {
         }
     }
 
-    fn get_cursor(&self) -> Option<gdk::Cursor> {
-        if self.edit_mode.value() {
-            gdk::Cursor::from_name("move", None)
-        } else {
-            None
-        }
-    }
-
     pub fn selected_stats(&self) -> Vec<StatType> {
         self.stats
             .iter()
@@ -357,7 +339,6 @@ impl PlotComponent {
         PlotComponentConfig {
             selected_stats: self.selected_stats(),
             data: self.data,
-            edit_mode: self.edit_mode,
             plots_per_row: self.plots_per_row,
             time_period: self.time_period,
         }

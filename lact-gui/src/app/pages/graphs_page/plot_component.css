@@ -1,0 +1,8 @@
+.plot-frame .plot-edit-button {
+    opacity: 0;
+}
+
+.plot-frame:hover .plot-edit-button,
+.plot-frame:focus-within .plot-edit-button {
+    opacity: 1;
+}

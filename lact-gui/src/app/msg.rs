@@ -37,6 +37,8 @@ pub enum AppMsg {
     DisableOverdrive,
     ResetConfig,
     ResetConfigConfirmed,
+    ResetGraphs,
+    ResetGraphsConfirmed,
     EnablePstateConfig,
     EnablePstateConfigConfirmed,
     FetchProcessList,
