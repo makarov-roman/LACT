@@ -35,8 +35,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-/// How long the collected data is kept
-const RETENTION_SECONDS: i64 = 3600;
+/// How long the collected data is kept, unless the graphs show a longer period.
+/// The extra second is needed to always have the full 10 minutes.
+const RETENTION_SECONDS: f64 = 601.0;
 
 pub struct GraphsPage {
     time_period_seconds_adj: gtk::Adjustment,
@@ -331,7 +332,11 @@ impl relm4::Component for GraphsPage {
 
                 let mut data = self.stats_data.write().unwrap();
                 data.update(&stats, self.vram_clock_ratio);
-                data.trim(SignedDuration::from_secs(RETENTION_SECONDS));
+
+                let time_period_seconds = self.time_period_seconds_adj.value() * 1.1; // Leave some to avoid cutting off the graph
+                data.trim(SignedDuration::from_secs_f64(
+                    time_period_seconds.max(RETENTION_SECONDS),
+                ));
             }
             GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();
