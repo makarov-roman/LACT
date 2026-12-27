@@ -6,6 +6,10 @@
     background: @window_bg_color;
 }
 
+.graphs-page > .top-bar popover contents {
+    padding: 10px;
+}
+
 .graphs-page paned > separator {
     min-width: 5px;
     margin: 0;

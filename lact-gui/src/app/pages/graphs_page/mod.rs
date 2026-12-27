@@ -93,7 +93,6 @@ impl relm4::Component for GraphsPage {
                         gtk::Box {
                             set_orientation: gtk::Orientation::Vertical,
                             set_spacing: 10,
-                            set_margin_all: 10,
 
                             gtk::Box {
                                 set_spacing: 10,
@@ -130,7 +129,7 @@ impl relm4::Component for GraphsPage {
                             },
 
                             gtk::Box {
-                                set_spacing: 10,
+                                set_spacing: 5,
                                 set_homogeneous: true,
 
                                 gtk::Button {
