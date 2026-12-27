@@ -180,31 +180,63 @@ impl relm4::Component for GraphsPage {
                     #[template]
                     CheckboxButton {
                         set_label: Some(&fl!(I18N, "statistics")),
+                        #[watch]
+                        #[block_signal(toggle_stats_table_handler)]
                         set_active: model.show_stats_table,
                         connect_toggled[sender] => move |button| {
                             sender.input(GraphsPageMsg::ShowStatsTable(button.is_active()));
-                        },
+                        } @ toggle_stats_table_handler,
                     },
                 },
             },
 
             #[wrap(Some)]
+            #[name = "paned"]
             set_content = &gtk::Paned {
-                set_resize_end_child: false,
-                set_shrink_start_child: false,
-                set_shrink_end_child: false,
-
                 // The position is counted from the left, so the width of the table
                 // can only be restored once the total width is known.
-                connect_max_position_notify[pending_table_width] => move |paned| {
-                    if let Some(width) = pending_table_width.take() {
-                        paned.set_position(paned.width() - width);
+                connect_max_position_notify[last_width] => move |paned| {
+                    if last_width.get() == 0 {
+                        last_width.set(paned.width());
+                        // The config must not be locked while the position changes
+                        let show = CONFIG.read().show_stats_table;
+                        paned.set_position(stats_table_position(paned, show));
                     }
                 },
-                connect_position_notify => move |paned| {
-                    if pending_table_width.get().is_none() {
-                        CONFIG.write().stats_table_width = paned.width() - paned.position();
+                connect_position_notify[sender, drag_start_width] => move |paned| {
+                    if last_width.get() == 0 {
+                        return;
                     }
+
+                    let is_resized = last_width.replace(paned.width()) != paned.width();
+                    let position = snap_position(paned, paned.position(), !is_resized);
+                    if position != paned.position() {
+                        paned.set_position(position);
+                        return;
+                    }
+
+                    // Keep closed graphs closed when the window is resized
+                    paned.set_resize_start_child(position > 0);
+                    paned.set_resize_end_child(position == 0);
+
+                    let is_table_open = position < paned.max_position();
+                    let is_table_toggled = is_table_open != CONFIG.read().show_stats_table;
+                    if is_table_open && position > 0 {
+                        CONFIG.write().stats_table_width = paned.width() - position;
+                    } else if position == 0 || is_table_toggled {
+                        CONFIG.write().stats_table_width = drag_start_width.get();
+                    }
+                    if is_table_toggled {
+                        sender.input(GraphsPageMsg::ShowStatsTable(is_table_open));
+                    }
+                },
+
+                // Closing a side restores the width from before the drag
+                add_controller = gtk::GestureDrag {
+                    set_propagation_phase: gtk::PropagationPhase::Capture,
+                    connect_drag_begin => move |_, _, _| {
+                        drag_start_width.set(CONFIG.read().stats_table_width);
+                    },
                 },
 
                 #[wrap(Some)]
@@ -225,10 +257,7 @@ impl relm4::Component for GraphsPage {
                 },
 
                 #[wrap(Some)]
-                set_end_child = &model.stats_table.widget().clone() -> gtk::ScrolledWindow {
-                    #[watch]
-                    set_visible: model.show_stats_table,
-                },
+                set_end_child = model.stats_table.widget(),
             },
         },
     }
@@ -256,7 +285,8 @@ impl relm4::Component for GraphsPage {
             .forward(sender.input_sender(), |x| x);
 
         let stats_table = StatsTable::builder().launch(stats_data.clone()).detach();
-        let pending_table_width = Rc::new(Cell::new(Some(CONFIG.read().stats_table_width)));
+        let last_width = Rc::new(Cell::new(0));
+        let drag_start_width = Rc::new(Cell::new(CONFIG.read().stats_table_width));
 
         let model = Self {
             time_period_seconds_adj,
@@ -331,6 +361,11 @@ impl relm4::Component for GraphsPage {
             GraphsPageMsg::ShowStatsTable(show) => {
                 self.show_stats_table = show;
                 CONFIG.write().edit(|config| config.show_stats_table = show);
+
+                let paned = &widgets.paned;
+                if show != (paned.position() < paned.max_position()) {
+                    paned.set_position(stats_table_position(paned, show));
+                }
             }
             GraphsPageMsg::NotifyPlotsPerRow => {
                 self.update_plots_layout();
@@ -438,6 +473,41 @@ impl GraphsPage {
 
     fn queue_plots_draw(&self) {
         self.plots.broadcast(PlotComponentMsg::Redraw);
+    }
+}
+
+fn stats_table_position(paned: &gtk::Paned, show: bool) -> i32 {
+    if show {
+        let position = paned.width() - CONFIG.read().stats_table_width;
+        snap_position(paned, position, false)
+    } else {
+        paned.max_position()
+    }
+}
+
+/// Keeps both sides at their minimum width, or closes a side
+/// if it is dragged past half of its minimum width.
+fn snap_position(paned: &gtk::Paned, position: i32, can_close: bool) -> i32 {
+    let max_position = paned.max_position();
+    if position == 0 || position == max_position {
+        return position;
+    }
+
+    let min_width = |child: Option<gtk::Widget>| {
+        child.map_or(0, |child| child.measure(gtk::Orientation::Horizontal, -1).0)
+    };
+    let graphs_width = min_width(paned.start_child());
+    let table_width = min_width(paned.end_child());
+
+    if can_close && position < graphs_width / 2 {
+        0
+    } else if can_close && max_position - position < table_width / 2 {
+        max_position
+    } else {
+        position
+            .max(graphs_width)
+            .min(max_position - table_width)
+            .max(0)
     }
 }
 
