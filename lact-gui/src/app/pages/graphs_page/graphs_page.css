@@ -1,0 +1,24 @@
+.graphs-page {
+    background: @shade_color;
+}
+
+.graphs-page > .top-bar {
+    background: @window_bg_color;
+}
+
+.graphs-page paned > separator {
+    min-width: 5px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    background-color: transparent;
+    background-image: image(mix(@window_bg_color, @window_fg_color, 0.4)), image(alpha(@window_fg_color, 0.15));
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 5px 48px, 1px 100%;
+}
+
+.graphs-page paned > separator:hover {
+    background-image: image(@accent_bg_color), image(alpha(@window_fg_color, 0.15));
+}

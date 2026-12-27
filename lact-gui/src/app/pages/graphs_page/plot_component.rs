@@ -63,6 +63,7 @@ impl relm4::factory::FactoryComponent for PlotComponent {
 
     view! {
         gtk::Frame {
+            add_css_class: css::CARD,
             add_css_class: "plot-frame",
 
             gtk::Overlay {

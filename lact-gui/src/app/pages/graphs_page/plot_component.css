@@ -1,3 +1,7 @@
+.plot-frame {
+    border: none;
+}
+
 .plot-frame .plot-edit-button {
     opacity: 0;
 }

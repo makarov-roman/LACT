@@ -75,13 +75,14 @@ impl relm4::Component for GraphsPage {
 
     view! {
         #[root]
-        gtk::Box {
-            set_orientation: gtk::Orientation::Vertical,
-            set_margin_all: 10,
-            set_spacing: 10,
+        adw::ToolbarView {
+            set_top_bar_style: adw::ToolbarStyle::Raised,
+            add_css_class: "graphs-page",
 
-            gtk::Box {
+            add_top_bar = &gtk::Box {
                 set_spacing: 10,
+                set_margin_all: 10,
+                set_margin_top: 5,
 
                 #[name = "graphs_menu_button"]
                 gtk::MenuButton {
@@ -187,8 +188,8 @@ impl relm4::Component for GraphsPage {
                 },
             },
 
-            gtk::Paned {
-                set_vexpand: true,
+            #[wrap(Some)]
+            set_content = &gtk::Paned {
                 set_resize_end_child: false,
                 set_shrink_start_child: false,
                 set_shrink_end_child: false,
@@ -209,10 +210,12 @@ impl relm4::Component for GraphsPage {
                 #[wrap(Some)]
                 set_start_child = &gtk::ScrolledWindow {
                     set_hscrollbar_policy: gtk::PolicyType::Never,
-                    set_margin_end: 5,
 
                     #[local_ref]
                     plots_bin -> PlotsBin {
+                        set_margin_all: 10,
+                        set_margin_end: 4,
+
                         model.plots.widget() {
                             set_row_spacing: 10,
                             set_column_spacing: 10,

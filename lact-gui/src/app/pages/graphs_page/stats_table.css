@@ -1,3 +1,9 @@
 .stats-table {
     font-size: 0.9em;
 }
+
+.stats-table columnview,
+.stats-table columnview > header,
+.stats-table columnview > listview {
+    background: none;
+}

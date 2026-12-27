@@ -138,7 +138,7 @@ fn default_stats_poll_interval() -> i64 {
 }
 
 fn default_stats_table_width() -> i32 {
-    510
+    520
 }
 
 fn default_stats_table_columns() -> Vec<StatsColumn> {

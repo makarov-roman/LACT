@@ -4,7 +4,7 @@ use adw::prelude::*;
 use gtk::gio;
 use i18n_embed_fl::fl;
 use relm4::{
-    ComponentParts, ComponentSender, RelmObjectExt,
+    ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt,
     binding::{Binding, StringBinding},
     css,
     typed_view::column::{RelmColumn, TypedColumnView},
@@ -79,7 +79,8 @@ impl relm4::Component for StatsTable {
             set_overflow: gtk::Overflow::Hidden,
             set_min_content_width: 250,
             set_vexpand: true,
-            set_margin_start: 5,
+            set_margin_all: 10,
+            set_margin_start: 4,
             add_css_class: css::CARD,
             add_css_class: "stats-table",
             insert_action_group: (ACTION_GROUP, Some(&actions)),
