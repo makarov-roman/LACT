@@ -3,6 +3,7 @@ use crate::{CONFIG, I18N};
 use adw::prelude::*;
 use gtk::gio;
 use i18n_embed_fl::fl;
+use jiff::Timestamp;
 use relm4::{
     ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt,
     binding::{Binding, StringBinding},
@@ -78,12 +79,12 @@ impl relm4::Component for StatsTable {
         gtk::ScrolledWindow {
             set_overflow: gtk::Overflow::Hidden,
             set_min_content_width: 250,
-            set_vexpand: true,
             set_margin_all: 10,
             set_margin_start: 4,
             add_css_class: css::CARD,
             add_css_class: "stats-table",
             insert_action_group: (ACTION_GROUP, Some(&actions)),
+            connect_map => StatsTableMsg::Update,
 
             model.rows.view.clone() {
                 set_show_row_separators: true,
@@ -131,13 +132,15 @@ impl relm4::Component for StatsTable {
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>, _root: &Self::Root) {
+    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>, root: &Self::Root) {
         if let StatsTableMsg::ColumnsChanged = msg {
             CONFIG
                 .write()
                 .edit(|config| config.stats_table_columns = self.visible_columns());
         }
-        self.update_rows();
+        if root.is_mapped() {
+            self.update_rows();
+        }
     }
 }
 
@@ -169,7 +172,8 @@ impl StatsTable {
 
         let visible_columns = self.visible_columns();
         for (row, points) in self.rows.iter().zip(stats.values()) {
-            row.borrow().update(points, &visible_columns);
+            row.borrow()
+                .update(points, data.last_timestamp(), &visible_columns);
         }
     }
 }
@@ -192,9 +196,19 @@ impl StatRow {
         }
     }
 
-    fn update(&self, points: StatSeriesRef<'_>, visible_columns: &[StatsColumn]) {
+    fn update(
+        &self,
+        points: StatSeriesRef<'_>,
+        last_timestamp: Option<Timestamp>,
+        visible_columns: &[StatsColumn],
+    ) {
+        let current = points
+            .last()
+            .filter(|(timestamp, _)| Some(*timestamp) == last_timestamp)
+            .map(|(_, value)| *value);
+        self.current.set(self.format(current));
+
         let mut values = points.iter().map(|(_, value)| *value).collect::<Vec<_>>();
-        self.current.set(self.format(values.last().copied()));
 
         for column in visible_columns {
             self.values[column].set(self.format(column.calculate(&mut values)));

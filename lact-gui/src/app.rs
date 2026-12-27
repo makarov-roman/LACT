@@ -259,8 +259,6 @@ impl AsyncComponent for AppModel {
                                             set_menu_model: Some(&app_menu),
                                             add_binding: (&model.ui_sensitive, "sensitive"),
                                         },
-
-                                        pack_end = &model.page_navigation.widgets().header_stack.clone(),
                                     },
 
                                     add_top_bar = &adw::Banner {
@@ -464,12 +462,10 @@ impl AsyncComponent for AppModel {
                     process_monitor_page.widget().clone().upcast(),
                 ),
                 PageEntry {
+                    id: PageId::Graphs,
+                    title: fl!(I18N, "historical-data-title"),
+                    content: graphs_page.widget().clone().upcast(),
                     clamped: false,
-                    ..PageEntry::new(
-                        PageId::Graphs,
-                        fl!(I18N, "historical-data-title"),
-                        graphs_page.widget().clone().upcast(),
-                    )
                 },
             ],
             parent: root.clone(),

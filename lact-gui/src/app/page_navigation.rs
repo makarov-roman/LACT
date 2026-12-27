@@ -50,12 +50,6 @@ impl relm4::Component for PageNavigation {
             set_vhomogeneous: false,
             connect_visible_child_name_notify => PageNavigationMsg::SyncSelection,
         },
-
-        #[name = "header_stack"]
-        gtk::Stack {
-            set_hhomogeneous: false,
-            set_vhomogeneous: false,
-        },
     }
 
     fn init(
@@ -83,9 +77,6 @@ impl relm4::Component for PageNavigation {
             widgets
                 .stack
                 .add_titled(page.widget(), Some(id), &page.model().init.page.title);
-            widgets
-                .header_stack
-                .add_named(&page.widgets().header_slot, Some(id));
         }
 
         ComponentParts { model, widgets }
@@ -121,12 +112,6 @@ impl relm4::Component for PageNavigation {
                 let index = self.pages.iter().position(|page| {
                     Some(page.model().init.page.id.as_str()) == visible_name.as_deref()
                 });
-                if let Some(name) = visible_name.as_deref().filter(|_| index.is_some()) {
-                    widgets.header_stack.set_visible_child_name(name);
-                    widgets.header_stack.set_visible(true);
-                } else {
-                    widgets.header_stack.set_visible(false);
-                }
                 root.block_signal(&widgets.selection_signal);
                 root.select_row(
                     index

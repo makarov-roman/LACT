@@ -22,9 +22,6 @@ pub struct ThrottlingSection {
 pub type StatSeriesRef<'a> = &'a [(Timestamp, f64)];
 
 impl StatsData {
-    /// How long the collected data is kept
-    const RETENTION_SECONDS: i64 = 3600;
-
     pub fn update(&mut self, stats: &DeviceStats, vram_clock_ratio: f64) {
         let timestamp = Timestamp::now();
         self.update_with_timestamp(stats, vram_clock_ratio, timestamp);
@@ -224,18 +221,16 @@ impl StatsData {
 
     /// Removes the history, but keeps the current values
     pub fn clear_history(&mut self) {
-        for data in self.stats.values_mut() {
-            data.drain(..data.len().saturating_sub(1));
-        }
+        self.trim(SignedDuration::ZERO);
         self.throttling.clear();
     }
 
-    pub fn trim(&mut self) {
+    pub fn trim(&mut self, period: SignedDuration) {
         let Some(last_timestamp) = self.last_timestamp() else {
             return;
         };
 
-        let earliest = last_timestamp - SignedDuration::from_secs(Self::RETENTION_SECONDS);
+        let earliest = last_timestamp - period;
 
         for data in self.stats.values_mut() {
             let first_valid = data.partition_point(|(timestamp, _)| *timestamp < earliest);
@@ -246,8 +241,6 @@ impl StatsData {
             .throttling
             .partition_point(|section| section.end.is_some_and(|end| end < earliest));
         self.throttling.drain(..first_valid);
-
-        self.stats.retain(|_, data| !data.is_empty());
     }
 }
 

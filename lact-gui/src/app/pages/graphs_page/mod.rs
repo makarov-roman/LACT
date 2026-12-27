@@ -35,6 +35,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+/// How long the collected data is kept
+const RETENTION_SECONDS: i64 = 3600;
+
 pub struct GraphsPage {
     time_period_seconds_adj: gtk::Adjustment,
     gpu_id: Option<String>,
@@ -194,29 +197,20 @@ impl relm4::Component for GraphsPage {
             set_content = &gtk::Paned {
                 // The position is counted from the left, so the width of the table
                 // can only be restored once the total width is known.
-                connect_max_position_notify[last_width] => move |paned| {
-                    if last_width.get() == 0 {
-                        last_width.set(paned.width());
-                        // The config must not be locked while the position changes
-                        let show = CONFIG.read().show_stats_table;
-                        paned.set_position(stats_table_position(paned, show));
+                connect_max_position_notify => move |paned| {
+                    if !paned.is_position_set() {
+                        paned.set_position(stats_table_position(paned));
                     }
                 },
                 connect_position_notify[sender, drag_start_width] => move |paned| {
-                    if last_width.get() == 0 {
+                    if !paned.is_position_set() {
                         return;
                     }
 
+                    // Only dragging can close a side, but not resizing the window
                     let is_resized = last_width.replace(paned.width()) != paned.width();
                     let position = snap_position(paned, paned.position(), !is_resized);
-                    if position != paned.position() {
-                        paned.set_position(position);
-                        return;
-                    }
-
-                    // Keep closed graphs closed when the window is resized
-                    paned.set_resize_start_child(position > 0);
-                    paned.set_resize_end_child(position == 0);
+                    paned.set_position(position);
 
                     let is_table_open = position < paned.max_position();
                     let is_table_toggled = is_table_open != CONFIG.read().show_stats_table;
@@ -284,7 +278,7 @@ impl relm4::Component for GraphsPage {
             .forward(sender.input_sender(), |x| x);
 
         let stats_table = StatsTable::builder().launch(stats_data.clone()).detach();
-        let last_width = Rc::new(Cell::new(0));
+        let last_width = Cell::new(0);
         let drag_start_width = Rc::new(Cell::new(CONFIG.read().stats_table_width));
 
         let model = Self {
@@ -337,7 +331,7 @@ impl relm4::Component for GraphsPage {
 
                 let mut data = self.stats_data.write().unwrap();
                 data.update(&stats, self.vram_clock_ratio);
-                data.trim();
+                data.trim(SignedDuration::from_secs(RETENTION_SECONDS));
             }
             GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();
@@ -360,11 +354,9 @@ impl relm4::Component for GraphsPage {
             GraphsPageMsg::ShowStatsTable(show) => {
                 self.show_stats_table = show;
                 CONFIG.write().edit(|config| config.show_stats_table = show);
-
-                let paned = &widgets.paned;
-                if show != (paned.position() < paned.max_position()) {
-                    paned.set_position(stats_table_position(paned, show));
-                }
+                widgets
+                    .paned
+                    .set_position(stats_table_position(&widgets.paned));
             }
             GraphsPageMsg::NotifyPlotsPerRow => {
                 self.update_plots_layout();
@@ -434,8 +426,12 @@ impl relm4::Component for GraphsPage {
             }
         }
 
-        if self.show_stats_table {
-            self.stats_table.emit(StatsTableMsg::Update);
+        self.stats_table.emit(StatsTableMsg::Update);
+
+        // The minimum width of the graphs depends on their number
+        let paned = &widgets.paned;
+        if paned.is_position_set() {
+            paned.set_position(snap_position(paned, paned.position(), false));
         }
 
         self.update_view(widgets, sender);
@@ -475,10 +471,10 @@ impl GraphsPage {
     }
 }
 
-fn stats_table_position(paned: &gtk::Paned, show: bool) -> i32 {
-    if show {
-        let position = paned.width() - CONFIG.read().stats_table_width;
-        snap_position(paned, position, false)
+fn stats_table_position(paned: &gtk::Paned) -> i32 {
+    let config = CONFIG.read();
+    if config.show_stats_table {
+        snap_position(paned, paned.width() - config.stats_table_width, false)
     } else {
         paned.max_position()
     }
@@ -545,20 +541,29 @@ fn export_to_file(data: &StatsData, path: &Path) -> anyhow::Result<()> {
         .join(",");
     writeln!(output, "timestamp,{header}")?;
 
-    let all_stats = data.all_stats().values().collect::<Vec<_>>();
+    let mut all_stats = data
+        .all_stats()
+        .values()
+        .map(|points| points.iter().peekable())
+        .collect::<Vec<_>>();
 
-    if let Some(first_stat_type) = all_stats.first() {
-        for i in 0..first_stat_type.len() {
-            let timestamp = first_stat_type[i].0;
-            write!(output, "{timestamp}")?;
+    // Some stats can be missing at a given time
+    while let Some(timestamp) = all_stats
+        .iter_mut()
+        .filter_map(|points| points.peek())
+        .map(|(timestamp, _)| *timestamp)
+        .min()
+    {
+        write!(output, "{timestamp}")?;
 
-            for stat in &all_stats {
-                let value = stat[i].1;
-                write!(output, ",{value}")?;
+        for points in &mut all_stats {
+            write!(output, ",")?;
+            if let Some((_, value)) = points.next_if(|(point, _)| *point == timestamp) {
+                write!(output, "{value}")?;
             }
-
-            writeln!(output)?;
         }
+
+        writeln!(output)?;
     }
 
     output.flush()?;

@@ -15,7 +15,6 @@ pub struct PageEntry {
     pub id: PageId,
     pub title: String,
     pub content: gtk::Widget,
-    pub header_end: Option<gtk::Widget>,
     pub clamped: bool,
 }
 
@@ -25,7 +24,6 @@ impl PageEntry {
             id,
             title,
             content,
-            header_end: None,
             clamped: true,
         }
     }
@@ -103,9 +101,6 @@ impl relm4::Component for DetachablePage {
             },
         },
 
-        #[name = "header_slot"]
-        gtk::Box {},
-
         #[name = "row"]
         gtk::ListBoxRow {
             update_property: &[gtk::accessible::Property::Label(&model.init.page.title)],
@@ -147,7 +142,6 @@ impl relm4::Component for DetachablePage {
 
             #[name = "toolbar"]
             adw::ToolbarView {
-                #[name = "detached_header"]
                 add_top_bar = &adw::HeaderBar {},
             },
         },
@@ -163,11 +157,6 @@ impl relm4::Component for DetachablePage {
             detached: false,
         };
         let widgets = view_output!();
-
-        if let Some(header_end) = &model.init.page.header_end {
-            header_end.add_binding(&model.init.sensitive, "sensitive");
-            widgets.header_slot.append(header_end);
-        }
 
         ComponentParts { model, widgets }
     }
@@ -191,10 +180,6 @@ impl relm4::Component for DetachablePage {
                 if !self.detached {
                     root.remove(&widgets.content);
                     widgets.toolbar.set_content(Some(&widgets.content));
-                    if let Some(header_end) = &self.init.page.header_end {
-                        widgets.header_slot.remove(header_end);
-                        widgets.detached_header.pack_end(header_end);
-                    }
                     // Focusing the first input would scroll the page back to that input.
                     GtkWindowExt::set_focus(&widgets.window, Some(&widgets.content));
                     self.detached = true;
@@ -205,10 +190,6 @@ impl relm4::Component for DetachablePage {
                 if self.detached {
                     widgets.toolbar.set_content(gtk::Widget::NONE);
                     root.append(&widgets.content);
-                    if let Some(header_end) = &self.init.page.header_end {
-                        widgets.detached_header.remove(header_end);
-                        widgets.header_slot.append(header_end);
-                    }
                     self.detached = false;
                 }
             }
