@@ -80,12 +80,11 @@ impl relm4::Component for GraphsPage {
     view! {
         #[root]
         adw::ToolbarView {
-            set_top_bar_style: adw::ToolbarStyle::Raised,
             add_css_class: "graphs-page",
 
             add_top_bar = &gtk::Box {
                 set_spacing: 10,
-                set_margin_all: 10,
+                set_margin_horizontal: 10,
                 set_margin_top: 5,
 
                 #[name = "graphs_menu_button"]
@@ -235,8 +234,6 @@ impl relm4::Component for GraphsPage {
 
                 #[wrap(Some)]
                 set_start_child = &gtk::ScrolledWindow {
-                    set_hscrollbar_policy: gtk::PolicyType::Never,
-
                     #[local_ref]
                     plots_bin -> PlotsBin {
                         set_margin_all: 10,
@@ -496,7 +493,12 @@ fn snap_position(paned: &gtk::Paned, position: i32, can_close: bool) -> i32 {
     let min_width = |child: Option<gtk::Widget>| {
         child.map_or(0, |child| child.measure(gtk::Orientation::Horizontal, -1).0)
     };
-    let graphs_width = min_width(paned.start_child());
+    let graphs_width = min_width(
+        paned
+            .start_child()
+            .and_downcast::<gtk::ScrolledWindow>()
+            .and_then(|graphs| graphs.child()),
+    );
     let table_width = min_width(paned.end_child());
 
     if can_close && position < graphs_width / 2 {

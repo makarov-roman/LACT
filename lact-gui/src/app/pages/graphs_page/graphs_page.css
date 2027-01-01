@@ -1,11 +1,3 @@
-.graphs-page {
-    background: @shade_color;
-}
-
-.graphs-page > .top-bar {
-    background: @window_bg_color;
-}
-
 .graphs-page > .top-bar popover contents {
     padding: 10px;
 }

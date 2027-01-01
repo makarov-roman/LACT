@@ -79,9 +79,10 @@ impl PlotLayout {
 
         let mut x_labels = Vec::with_capacity(MAX_LABELS);
 
+        let max_x_labels = (width as usize / 80).clamp(3, MAX_LABELS);
         let x_step = *TIME_INTERVALS
             .iter()
-            .find(|interval| (time_range.as_secs() / interval.as_secs()) < MAX_LABELS as u64)
+            .find(|interval| (time_range.as_secs() / interval.as_secs()) < max_x_labels as u64)
             .unwrap_or_else(|| TIME_INTERVALS.last().unwrap());
 
         let x_start = (x_range.0.as_second() as u64).next_multiple_of(x_step.as_secs());
