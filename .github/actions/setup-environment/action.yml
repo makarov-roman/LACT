@@ -22,10 +22,13 @@ runs:
     - name: Remove preinstalled Rust toolchain
       run: rustup toolchain uninstall stable
       shell: bash
+    - name: Use zstd settings that suit Rust artifacts
+      run: echo "$GITHUB_ACTION_PATH/bin" >> "$GITHUB_PATH"
+      shell: bash
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       id: cache
       with:
-        prefix-key: exp-rust-cache
+        prefix-key: exp-rust-cache-p2
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ github.event_name == 'push' }}
         lookup-only: ${{ inputs.seed-only }}

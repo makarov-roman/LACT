@@ -1,0 +1,4 @@
+#!/bin/sh
+# Used by the cache action instead of the default zstdmt. Rust artifacts contain a lot of
+# duplicates, which are only found with a large window. 27 is the limit of plain unzstd
+exec zstd -T0 -6 --long=27 "$@"
