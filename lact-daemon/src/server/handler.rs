@@ -216,7 +216,7 @@ impl<'a> Handler {
         }
 
         if let Some(profile_name) = &handler.config.read().await.current_profile {
-            info!("using profile '{profile_name}'");
+            info!("now using profile '{profile_name}'");
         }
 
         if handler.config.read().await.auto_switch_profiles {
