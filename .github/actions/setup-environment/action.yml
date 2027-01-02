@@ -1,20 +1,52 @@
 name: Setup Environment
 description: Installs dependencies and sets up the environment for LACT
+inputs:
+  cache-key:
+    description: Name of the build cache. Jobs with the same name share one cache
+    required: true
+  seed-only:
+    description: Set to true if the job runs only to create a missing cache
+    default: "false"
+  keep-std:
+    description: Set to true to cache the artifacts of -Zbuild-std
+    default: "false"
+outputs:
+  skip:
+    description: Whether a seed-only job has nothing to do
+    value: ${{ inputs.seed-only == 'true' && steps.cache.outputs.cache-hit == 'true' }}
 runs:
   using: composite
   steps:
+    # The cache key includes all installed toolchains, so updates of the unused
+    # preinstalled one would invalidate the cache
+    - name: Remove preinstalled Rust toolchain
+      run: rustup toolchain uninstall stable
+      shell: bash
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      id: cache
+      with:
+        prefix-key: exp-rust-cache
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ github.event_name == 'push' }}
+        lookup-only: ${{ inputs.seed-only }}
+        cache-bin: false
+        # Only the target dir set here gets cleaned. That is needed before saving, but it
+        # also drops std, and everything older than a week after a partial restore.
+        # A missing dir turns it off
+        workspaces: ${{ (github.event_name != 'push' || inputs.keep-std == 'true') && '. -> target/none' || '.' }}
+        cache-targets: false
+        cache-directories: target ~/.cache/miri
+    - name: Discard outdated artifacts to keep the new cache small
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      run: rm -rf target
+      shell: bash
     - name: Install dependencies
+      if: inputs.seed-only != 'true' || steps.cache.outputs.cache-hit != 'true'
       run: |
         sudo apt-get update
         sudo apt-get install -y libgtk-4-dev pkg-config libvulkan-dev libdrm-dev curl fuse3 libfuse-dev libadwaita-1-dev libdisplay-info-dev clang
       shell: bash
     - name: Update pci.ids
+      if: inputs.seed-only != 'true' || steps.cache.outputs.cache-hit != 'true'
       run: sudo curl -o /usr/share/hwdata/pci.ids https://pci-ids.ucw.cz/v2.2/pci.ids
       shell: bash
-    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      with:
-        cache-targets: false
-    - name: Run sccache-cache
-      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      with:
-        version: "v0.10.0"

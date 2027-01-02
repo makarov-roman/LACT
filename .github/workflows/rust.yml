@@ -15,8 +15,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: "sccache"
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -26,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
+        with:
+          cache-key: test
       - name: Build
         run: cargo build
       - name: Run tests
@@ -47,6 +47,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
+        with:
+          cache-key: check
       - name: Install clippy
         run: rustup component add clippy
       - name: Run clippy
@@ -55,8 +57,6 @@ jobs:
   check-audit:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-    env:
-      RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install cargo-audit
@@ -70,6 +70,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
+        with:
+          cache-key: coverage
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
         with:
@@ -83,17 +85,27 @@ jobs:
 
   test-miri:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-10-23
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-    - uses: ./.github/actions/setup-environment
     - name: Install Nightly Rust toolchain
       # Miri requires nightly Rust
-      run: rustup toolchain install nightly-2026-10-23 --profile minimal --component miri
-
+      run: |
+        rustup toolchain install nightly-2026-10-23 --profile minimal --component miri,rust-src
+        # std is rebuilt if its sources are newer than the cache
+        find "$(rustc --print sysroot)/lib/rustlib/src" -type f -exec touch -d 2020-01-01 {} +
+    - uses: ./.github/actions/setup-environment
+      id: setup
+      with:
+        cache-key: miri
+        seed-only: ${{ github.event_name == 'push' }}
     - name: Setup Miri
+      if: steps.setup.outputs.skip != 'true'
       run: cargo +nightly-2026-10-23 miri setup
     - name: Run tests inside Miri
+      if: steps.setup.outputs.skip != 'true'
       run: cargo +nightly-2026-10-23 miri test
 
   test-sanitizers:
@@ -104,22 +116,32 @@ jobs:
           sanitizer: [address, thread, safestack, memory]
 
       env:
+        RUSTUP_TOOLCHAIN: nightly-2026-10-23
         LSAN_OPTIONS: fast_unwind_on_malloc=0:max_leak_stack_depth=50:print_suppressions=1
         ASAN_OPTIONS: detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1
       steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        - uses: ./.github/actions/setup-environment
         - name: Install Nightly Rust toolchain
-          run: rustup toolchain install nightly-2026-10-23 --profile minimal --component rust-src
-
+          run: |
+              rustup toolchain install nightly-2026-10-23 --profile minimal --component rust-src
+              # std is rebuilt if its sources are newer than the cache
+              find "$(rustc --print sysroot)/lib/rustlib/src" -type f -exec touch -d 2020-01-01 {} +
+        - uses: ./.github/actions/setup-environment
+          with:
+            cache-key: sanitizer-${{ matrix.sanitizer }}
+            keep-std: true
         - name: Run tests with ${{ matrix.sanitizer }}
           run: |
               export RUSTFLAGS="-Zsanitizer=${{ matrix.sanitizer }}"
               cargo +nightly-2026-10-23 -Zbuild-std test --target x86_64-unknown-linux-gnu --lib
 
+        - name: Remove workspace crates from the cache
+          if: github.event_name == 'push'
+          run: cargo clean --workspace --target x86_64-unknown-linux-gnu
+
   check-features-powerset:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     strategy:
       matrix:
         command:
@@ -128,6 +150,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
+        id: setup
+        with:
+          cache-key: ${{ startsWith(matrix.command, 'check') && 'check' || 'test' }}
+          seed-only: ${{ github.event_name == 'push' }}
       - uses: taiki-e/install-action@cargo-hack
+        if: steps.setup.outputs.skip != 'true'
       - name: Run cargo hack ${{ matrix.command }}
+        if: steps.setup.outputs.skip != 'true'
         run: cargo hack ${{ matrix.command }}
