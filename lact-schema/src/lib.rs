@@ -139,6 +139,10 @@ impl VersionInfo {
     pub fn is_current(&self) -> bool {
         *self == Self::current()
     }
+
+    pub fn is_debug(&self) -> bool {
+        self.profile == "debug"
+    }
 }
 
 #[skip_serializing_none]
