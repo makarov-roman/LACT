@@ -32,7 +32,7 @@ system.
   - Power cap
   - Power states (AMD only)
 - #### Thermals configuration
-  - Custom fan curves (AMD/Nvidia)
+  - Custom fan curves
   - GPU firmware thermal options such as thermal and acoustic target/limit (AMD RDNA3+ only)
 - #### Overclocking
   - GPU/VRAM clocks configuration
@@ -199,7 +199,7 @@ Optional Dependencies:
 Command to install all dependencies:
 
 - Fedora:
-  `sudo dnf install rust cargo make git clang gtk4-devel libadwaita-devel libdrm-devel vulkan-tools libdisplay-info-devel clinfo mesa-libgbm-devel`
+  `sudo dnf install rust cargo make git clang gtk4-devel libadwaita-devel libdrm-devel vulkan-tools libdisplay-info-devel clinfo`
 - Arch:
   `sudo pacman -S --needed base-devel git clang make rust gtk4 libadwaita hwdata vulkan-tools clinfo libdisplay-info`
 

@@ -6,26 +6,46 @@ on:
     tags: '*'
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   build-packages:
     strategy:
+      fail-fast: false
       matrix:
-        target-os: [ debian-13, ubuntu-2404, ubuntu-2604, fedora-43, fedora-44, arch, opensuse-tumbleweed ]
+        target-os: [ debian-13, ubuntu-2404, ubuntu-2604, fedora-44, fedora-45, arch, opensuse-tumbleweed ]
         recipe: [ lact, lact-headless ]
         include:
           - target-os: rhel-8
             recipe: lact-headless
           - target-os: rhel-9
             recipe: lact-headless
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Prepare pkger cache
+        run: |
+          mkdir -p ~/.cache
+          find pkg/images -exec touch -d @0 {} +
+
       - name: Docker Cache
         uses: AndreKurait/docker-cache@7a3887908bdb97935395833df69b060cfcca0f7f # 0.7.0
         with:
-          key: docker-${{ matrix.target-os }}-${{ hashFiles('pkg/images/') }}
+          key: docker-${{ matrix.target-os }}-${{ matrix.recipe }}-${{ hashFiles('pkg/images/') }}
+
+      - name: pkger state
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/.pkger.state
+          key: docker-${{ matrix.target-os }}-${{ matrix.recipe }}-${{ hashFiles('pkg/images/') }}
 
       - name: Import gpg key
         run: |
@@ -34,34 +54,32 @@ jobs:
         env:
           GPG_KEY: ${{ secrets.GPG_KEY }}
 
-      # TODO: remove this later, potential cause: https://github.com/moby/moby/issues/51665
-      - name: Fix docker
-        run: |
-          sudo tee /etc/docker/daemon.json <<EOF
-          {
-            "storage-driver": "overlay2"
-          }
-          EOF
-          sudo systemctl restart docker
-          docker info
-
       - name: Install pkger
         run: |
-          curl -L -o /usr/local/bin/pkger https://github.com/ilya-zlobintsev/pkger/releases/download/v0.11.5/pkger
+          curl -L -o /usr/local/bin/pkger https://github.com/ilya-zlobintsev/pkger/releases/download/v0.11.7/pkger
           chmod +x /usr/local/bin/pkger
-
-      # A GitHub Action that implements smart caching for rust/cargo projects with sensible defaults.
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
       - name: Build packages (with signing)
         if: ${{ (contains(matrix.target-os, 'fedora') || contains(matrix.target-os, 'opensuse') || matrix.target-os == 'rhel-9') && env.GPG_KEY_PASSWORD != '' }}
-        run: pkger -t -c .pkger.yml build ${{ matrix.recipe }} -i ${{ matrix.target-os }}
+        run: |
+          for attempt in 1 2 3; do
+            pkger -t -c .pkger.yml build ${{ matrix.recipe }} -i ${{ matrix.target-os }} && exit 0
+            echo "::warning::pkger build failed (attempt $attempt/3)"
+            sleep 20
+          done
+          exit 1
         env:
           GPG_KEY_PASSWORD: ${{ secrets.GPG_KEY_PASSWORD }}
 
       - name: Build packages (without signing)
         if: ${{ !(contains(matrix.target-os, 'fedora') || contains(matrix.target-os, 'opensuse') || matrix.target-os == 'rhel-9') || env.GPG_KEY_PASSWORD == '' }}
-        run: pkger -t -c .pkger.yml build --no-sign ${{ matrix.recipe }} -i ${{ matrix.target-os }}
+        run: |
+          for attempt in 1 2 3; do
+            pkger -t -c .pkger.yml build --no-sign ${{ matrix.recipe }} -i ${{ matrix.target-os }} && exit 0
+            echo "::warning::pkger build failed (attempt $attempt/3)"
+            sleep 20
+          done
+          exit 1
         env:
           GPG_KEY_PASSWORD: ${{ secrets.GPG_KEY_PASSWORD }}
 
@@ -99,7 +117,7 @@ jobs:
   build-flatpak:
     runs-on: ubuntu-latest
     container:
-      image: bilelmoussaoui/flatpak-github-actions:gnome-47@sha256:1bcc94399a82b7102820ac91037971fa61577c1cda1ffac0145ad12ce606e8c4
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:c331a69a6e446b203036f4e160137d39fbfb56a22434ade86b8b2e795e1330b7
       options: --privileged
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -112,15 +130,13 @@ jobs:
       with:
         bundle: io.github.ilya_zlobintsev.LACT.flatpak
         manifest-path: flatpak/io.github.ilya_zlobintsev.LACT.yaml
-        cache-key: flatpak-builder-${{ github.sha }}
-    - name: Upload artifacts
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-      with:
-        name: flatpak
-        path: io.github.ilya_zlobintsev.LACT.flatpak
+        artifact-name: flatpak
 
   build-docker:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Log into GHCR
         if: github.event_name != 'pull_request'
@@ -146,8 +162,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: BUILDKIT_CONTEXT_KEEP_GIT_DIR=1
 
   #create-test-release:
   #  needs: [build-packages, build-flatpak]
@@ -182,6 +197,8 @@ jobs:
   create-stable-release:
     needs: [build-packages, build-flatpak]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
 
     steps:
